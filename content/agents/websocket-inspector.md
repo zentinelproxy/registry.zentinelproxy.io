@@ -7,7 +7,6 @@ description = "Security analysis for WebSocket frames: content filtering, schema
 
 [extra]
 name = "websocket-inspector"
-version = "0.4.0"
 repository = "zentinelproxy/zentinel-agent-websocket-inspector"
 binary_name = "zentinel-websocket-inspector-agent"
 install_cmd = "zentinel bundle install websocket-inspector"
@@ -22,7 +21,6 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/websocket-inspector/"
-bundle_included = true
 bundle_group = "Protocol agents"
 language = "Rust"
 +++
@@ -110,7 +108,6 @@ Prevent resource exhaustion:
 
 - Maximum text frame size
 - Maximum binary frame size
-- Maximum total message size
 
 ### Limitations
 
@@ -154,15 +151,15 @@ cargo install --git https://github.com/zentinelproxy/zentinel-agent-websocket-in
 cargo install --git https://github.com/zentinelproxy/zentinel-agent-websocket-inspector
 
 # Run with defaults (XSS, SQLi, command injection detection enabled)
-zentinel-ws-agent --socket /tmp/zentinel-ws.sock
+zentinel-websocket-inspector-agent --socket /tmp/zentinel-ws.sock
 
 # With rate limiting
-zentinel-ws-agent \
+zentinel-websocket-inspector-agent \
   --max-messages-per-sec 100 \
   --max-bytes-per-sec 1048576
 
 # With JSON Schema validation
-zentinel-ws-agent --json-schema /path/to/schema.json
+zentinel-websocket-inspector-agent --json-schema /path/to/schema.json
 ```
 
 ## Configuration Options
@@ -170,7 +167,7 @@ zentinel-ws-agent --json-schema /path/to/schema.json
 | Option | Env Var | Description | Default |
 |--------|---------|-------------|---------|
 | `--socket` | `AGENT_SOCKET` | Unix socket path | `/tmp/zentinel-ws.sock` |
-| `--grpc-address` | `AGENT_GRPC_ADDRESS` | gRPC listen address (e.g., `0.0.0.0:50051`) | - |
+| `--grpc-address` | `WS_GRPC_ADDRESS` | gRPC listen address (e.g., `0.0.0.0:50051`) | - |
 | `--xss-detection` | `WS_XSS` | Enable XSS detection | `true` |
 | `--sqli-detection` | `WS_SQLI` | Enable SQLi detection | `true` |
 | `--command-injection` | `WS_CMD` | Enable command injection detection | `true` |
@@ -182,66 +179,61 @@ zentinel-ws-agent --json-schema /path/to/schema.json
 | `--rate-limit-burst` | `WS_RATE_BURST` | Burst allowance | `10` |
 | `--max-text-frame-size` | `WS_MAX_TEXT` | Max text frame size | `0` (unlimited) |
 | `--max-binary-frame-size` | `WS_MAX_BINARY` | Max binary frame size | `0` (unlimited) |
+| `--max-message-size` | `WS_MAX_MESSAGE` | Accepted but not enforced (messages are not reassembled) | `0` |
 | `--block-mode` | `WS_BLOCK_MODE` | Block or detect-only | `true` |
 | `--fail-open` | `WS_FAIL_OPEN` | Allow on errors | `false` |
 | `--log-frames` | `WS_LOG_FRAMES` | Log all frames | `false` |
 | `--inspect-binary` | `WS_INSPECT_BINARY` | Inspect binary frames | `false` |
+| `--verbose`, `-v` | `VERBOSE` | Debug logging | `false` |
+
+Boolean flags take no value: `--fail-open` turns an option on. Options that default to on can only be turned off through their environment variable, for example `WS_BLOCK_MODE=false` for detect-only mode (`--block-mode false` is rejected).
+
+The same settings can be set in the agent's `config { }` block in the proxy configuration, with the flag names without `--` as keys (`custom-patterns` takes one string or a list). Keys in the block override the flags; keys it leaves out keep their value, and an unknown key rejects the block.
 
 ## Zentinel Configuration
 
-Enable WebSocket support on a route and attach the inspector agent:
+Enable WebSocket support and frame inspection on a route, and attach the inspector agent through an agent filter. Frames go to the agents on the route's filter chain that subscribe to `websocket_frame`:
 
 ```kdl
-agent "websocket-inspector" {
-    socket "/tmp/zentinel-ws.sock"
-    timeout 50ms
-    events "websocket_frame"
-    failure-mode open
+agents {
+    agent "websocket-inspector" type="custom" {
+        unix-socket "/tmp/zentinel-ws.sock"
+        events "websocket_frame"
+        timeout-ms 50
+    }
 }
 
-route {
-    match { path-prefix "/ws" }
-    websocket enabled {
-        max-frame-size 65536
+filters {
+    filter "websocket-inspector" {
+        type "agent"
+        agent "websocket-inspector"
+        failure-mode "open"
     }
-    agents "websocket-inspector"
-    upstream "backend"
+}
+
+routes {
+    route "ws" {
+        matches { path-prefix "/ws" }
+        upstream "backend"
+        websocket #true
+        websocket-inspection #true
+        websocket-max-frame-size 65536
+        filters "websocket-inspector"
+    }
 }
 ```
+
+The filter's `failure-mode` decides what happens to a frame when the agent cannot be reached: `"open"` forwards it uninspected, `"closed"` closes the connection. On a route with `websocket-inspection`, the proxy negotiates no WebSocket extension (such as `permessage-deflate`), and a frame larger than `websocket-max-frame-size` (default 1MB) closes the connection.
 
 ### Frame Inspection Events
 
-When `events ["websocket_frame"]` is configured, Zentinel sends each frame to the agent with:
+When the agent subscribes to `websocket_frame` events, Zentinel sends it each frame on a route with `websocket-inspection #true`: the frame's opcode, its payload (base64), its direction (`client_to_server`), its index on the connection, whether it is the final fragment, and the route. The agent answers with one of three decisions:
 
-```json
-{
-    "event_type": "websocket_frame",
-    "correlation_id": "conn-123",
-    "frame": {
-        "opcode": "text",
-        "payload": "Hello, world!",
-        "direction": "client_to_server"
-    }
-}
-```
-
-The agent responds with a decision:
-
-```json
-{
-    "decision": "allow"
-}
-```
-
-Or to block:
-
-```json
-{
-    "decision": "block",
-    "websocket_close_code": 1008,
-    "websocket_close_reason": "Policy violation: XSS detected"
-}
-```
+| Decision | Effect |
+|---|---|
+| Allow | The frame is forwarded |
+| Drop | The frame is not forwarded; the connection stays open |
+| Close | The connection is closed with the given close code and reason (see [WebSocket Close Codes](#websocket-close-codes)) |
 
 ## Detection Patterns
 
@@ -286,33 +278,48 @@ Detections are logged with audit tags for analysis:
 
 ## Example: Chat Application
 
+The chat-specific settings go in the agent's `config { }` block:
+
 ```kdl
-agent "websocket-inspector" {
-    socket "/tmp/chat-ws.sock"
-    timeout 50ms
-    events "websocket_frame"
+agents {
+    agent "websocket-inspector" type="custom" {
+        unix-socket "/tmp/chat-ws.sock"
+        events "websocket_frame"
+        timeout-ms 50
+
+        config {
+            xss-detection #true
+            sqli-detection #true
+            max-messages-per-sec 10
+            rate-limit-burst 20
+            max-text-frame-size 4096
+        }
+    }
 }
 
-route {
-    match { path-prefix "/chat" }
-    websocket enabled {
-        max-frame-size 4096
+filters {
+    filter "websocket-inspector" {
+        type "agent"
+        agent "websocket-inspector"
     }
-    agents "websocket-inspector"
-    upstream "chat-backend"
+}
+
+routes {
+    route "chat" {
+        matches { path-prefix "/chat" }
+        upstream "chat-backend"
+        websocket #true
+        websocket-inspection #true
+        websocket-max-frame-size 4096
+        filters "websocket-inspector"
+    }
 }
 ```
 
-Run the agent with chat-specific settings:
+Start the agent on the matching socket:
 
 ```bash
-zentinel-ws-agent \
-  --socket /tmp/chat-ws.sock \
-  --xss-detection true \
-  --sqli-detection true \
-  --max-messages-per-sec 10 \
-  --rate-limit-burst 20 \
-  --max-text-frame-size 4096
+zentinel-websocket-inspector-agent --socket /tmp/chat-ws.sock
 ```
 
 ## Example: Schema-Validated API
@@ -320,10 +327,9 @@ zentinel-ws-agent \
 For WebSocket APIs with strict message formats:
 
 ```bash
-zentinel-ws-agent \
+zentinel-websocket-inspector-agent \
   --socket /tmp/api-ws.sock \
-  --json-schema /etc/zentinel/ws-api-schema.json \
-  --block-mode true
+  --json-schema /etc/zentinel/ws-api-schema.json
 ```
 
 Example JSON Schema for a trading API:

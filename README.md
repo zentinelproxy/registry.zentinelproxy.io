@@ -40,7 +40,6 @@ description = "Pure Rust WAF with 285 detection rules, anomaly scoring and API s
 
 [extra]
 name = "waf"
-version = "0.3.0"
 repository = "zentinelproxy/zentinel-agent-waf"
 binary_name = "zentinel-waf-agent"
 install_cmd = "zentinel bundle install waf"
@@ -54,7 +53,6 @@ category = "security"
 tags = ["security", "waf", "core", "api-security"]
 min_zentinel_version = "26.01.0"
 official = true
-bundle_included = true
 bundle_group = "Core agents"
 language = "Rust"
 +++
@@ -66,10 +64,11 @@ language = "Rust"
 | Field | Meaning |
 |---|---|
 | `name` | short name; the index sorts by it |
-| `version`, `min_zentinel_version` | current release of the agent, and the oldest Zentinel it supports |
+| `version` | only for an agent outside the bundle: its current release. A bundled agent's version comes from `data/bundle-versions.lock` |
+| `min_zentinel_version` | the oldest Zentinel the agent supports |
 | `repository` | `owner/repo` on GitHub; source link |
 | `binary_name` | the installed executable |
-| `install_cmd` | command shown in the install box. If unset and `bundle_included = true`, the page shows `zentinel bundle install <name>`; if neither, no install box |
+| `install_cmd` | command shown in the install box. If unset and the agent is in `data/bundle-versions.lock`, the page shows `zentinel bundle install <name>`; if neither, no install box |
 | `crate_name` | optional; adds a crates.io link. Agent crates are not on crates.io today, so leave it unset unless the crate is published |
 | `protocol_version` | `v2` for every current agent |
 | `status` | `stable`, `beta` or `deprecated` (rendered as a badge; any other value is shown as plain text) |
@@ -77,14 +76,19 @@ language = "Rust"
 | `tags` | searchable on the index; each links to the index searched for that tag |
 | `official` | adds the "Official" badge |
 | `author`, `author_url`, `license`, `language` | shown in the metadata list; `language` also marks non-Rust agents on their card |
-| `bundle_included`, `bundle_group` | whether `zentinel bundle` installs it, and under which group |
+| `bundle_group` | the group `zentinel bundle` lists it under. Whether it is in the bundle at all comes from `data/bundle-versions.lock` |
 
 Install commands must work today: an agent that is not in the bundle
 (`curl -s https://api.zentinelproxy.io/v1/bundle/`) gets `cargo install --git
 https://github.com/zentinelproxy/<repo>` only if it builds that way, otherwise
 a pointer to its release binaries. Check every configuration example against
-the agent's code; KDL drops unknown keys silently. When an agent is added or
-its version changes, update its record in `api.zentinelproxy.io` too.
+the agent's code; KDL drops unknown keys silently. When an agent is added,
+add its record to `api.zentinelproxy.io` too.
+
+`data/bundle-versions.lock` is a byte-identical copy of zentinel's
+`bundle-versions.lock`; it decides each bundled agent's version and its "In
+the bundle" badge. When zentinel's lock changes, copy the file here (the Bundle
+drift workflow fails until it matches); never edit the copy.
 
 ## Development
 

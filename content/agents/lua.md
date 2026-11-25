@@ -7,7 +7,6 @@ description = "Embed custom Lua scripts for flexible request/response processing
 
 [extra]
 name = "lua"
-version = "0.3.0"
 repository = "zentinelproxy/zentinel-agent-lua"
 binary_name = "zentinel-lua-agent"
 install_cmd = "zentinel bundle install lua"
@@ -22,7 +21,6 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/lua/"
-bundle_included = true
 bundle_group = "Scripting agents"
 language = "Rust"
 +++
@@ -508,17 +506,30 @@ The error message is included in the `reason_codes` audit field.
 ## Zentinel Integration
 
 ```kdl
-agent "lua" {
-    socket "/tmp/zentinel-lua.sock"
-    timeout 50ms
-    events "request_headers" "response_headers"
-    failure-mode open
+agents {
+    agent "lua" type="custom" {
+        unix-socket "/tmp/zentinel-lua.sock"
+        events "request_headers" "response_headers"
+        timeout-ms 50
+    }
 }
 
-route {
-    match { path-prefix "/" }
-    agents "lua"
-    upstream "backend"
+filters {
+    filter "lua" {
+        type "agent"
+        agent "lua"
+        failure-mode "open"
+    }
+}
+
+routes {
+    route "default" {
+        matches {
+            path-prefix "/"
+        }
+        upstream "backend"
+        filters "lua"
+    }
 }
 ```
 

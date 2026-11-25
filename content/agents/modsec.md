@@ -7,7 +7,6 @@ description = "Full OWASP Core Rule Set (CRS) support via libmodsecurity with 80
 
 [extra]
 name = "modsec"
-version = "0.3.0"
 repository = "zentinelproxy/zentinel-agent-modsec"
 binary_name = "zentinel-modsec-agent"
 install_cmd = "zentinel bundle install modsec"
@@ -22,205 +21,106 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/modsec/"
-bundle_included = true
 bundle_group = "Security agents"
 language = "Rust"
 +++
 
-## Protocol v2 Features
-
-As of v0.2.0, the ModSecurity agent supports protocol v2 with:
-
-- **Capability negotiation**: Reports supported features during handshake
-- **Health reporting**: Exposes health status for monitoring
-- **Metrics export**: Metrics for WAF operations
-- **gRPC transport**: Optional high-performance gRPC transport via `--grpc-address`
-- **Lifecycle hooks**: Graceful shutdown and drain handling
-
 ## Overview
 
-ModSecurity WAF agent for Zentinel reverse proxy. Provides full OWASP Core Rule Set (CRS) support via libmodsecurity bindings with 800+ detection rules.
+This agent hands each request to [libmodsecurity](https://github.com/owasp-modsecurity/ModSecurity) 3, the reference implementation of SecLang, and blocks with the status the rules ask for. Use it when you need the reference engine or already run ModSecurity rule sets. It links against the C library, so the library has to be installed wherever the agent runs.
 
-> **Note:** This agent requires libmodsecurity installed on your system. For a zero-dependency alternative with anomaly scoring, API security, and bot detection, see [WAF agent](/agents/waf/).
+**Which ModSecurity agent?** This one wraps the C library. Its sibling [ZentinelSec](/zentinelsec/) runs the same rule language on [zentinel-modsec](https://github.com/zentinelproxy/zentinel-modsec), a pure-Rust engine with no C dependency whose CRS conformance is measured against the upstream regression suite. Choose this agent for the reference behavior, ZentinelSec for a single static binary.
 
-## Features
+## Known limitations
 
-- **Full OWASP CRS Support**: 800+ detection rules out of the box
-- **SecLang Compatibility**: Load any ModSecurity rules
-- **Request Body Inspection**: JSON, form data, XML, and all content types
-- **Response Body Inspection**: Detect data leakage (opt-in)
-- **Block or Detect-Only Mode**: Monitor before blocking
-- **Path Exclusions**: Skip inspection for trusted paths
-- **Paranoia Levels**: 1-4, balance security vs. false positives
-
-## Prerequisites
-
-This agent requires libmodsecurity >= 3.0.13:
-
-**macOS:**
-```bash
-brew install modsecurity
-```
-
-**Ubuntu/Debian:**
-```bash
-apt install libmodsecurity-dev
-```
+- A body larger than `--max-body-size` is passed on uninspected.
+- `--response-inspection` is accepted but response bodies are not inspected.
 
 ## Installation
 
-### Using Bundle (Recommended)
-
-The easiest way to install this agent is via the Zentinel bundle command:
+The agent needs libmodsecurity 3.0.13 or newer, both to build and to run (the binary links it dynamically): `brew install modsecurity` on macOS, or your distribution's `libmodsecurity3` if it is new enough. The [README](https://github.com/zentinelproxy/zentinel-agent-modsec#install) shows how to build it from source on Linux.
 
 ```bash
 zentinel bundle install modsec
 ```
 
-The bundle command downloads the correct binary for your platform and installs it to `~/.local/bin`, with its configuration in `~/.config/zentinel/agents/`. Run as root, or with a writable `/usr/local/bin` and `/etc`, it installs system-wide instead.
-
-### From Source
-
-`zentinel-agent-modsec` is not published on crates.io, so `cargo install
-zentinel-agent-modsec` does not work. Install from the repository instead:
+Release binaries for Linux (x86_64, aarch64) and macOS (aarch64) are on the [releases page](https://github.com/zentinelproxy/zentinel-agent-modsec/releases); each has passed a smoke test with stock CRS behind a real Zentinel before it was published. From source (needs `protoc`, `pkg-config` and the libmodsecurity headers):
 
 ```bash
 cargo install --git https://github.com/zentinelproxy/zentinel-agent-modsec
 ```
 
+## Quick start
+
+```bash
+# The OWASP CRS
+sudo git clone https://github.com/coreruleset/coreruleset /etc/modsecurity/crs
+sudo cp /etc/modsecurity/crs/crs-setup.conf.example /etc/modsecurity/crs/crs-setup.conf
+
+# Run the agent with the CRS setup file and every rule file
+zentinel-modsec-agent \
+  --socket /var/run/zentinel/modsec.sock \
+  --rules /etc/modsecurity/crs/crs-setup.conf \
+  --rules "/etc/modsecurity/crs/rules/*.conf"
+```
+
+Then point Zentinel at the socket:
+
+```kdl
+agents {
+    agent "modsec" type="waf" {
+        unix-socket "/var/run/zentinel/modsec.sock"
+        events "request_headers" "request_body"
+        timeout-ms 200
+    }
+}
+
+filters {
+    filter "modsec" {
+        type "agent"
+        agent "modsec"
+        failure-mode "closed"
+    }
+}
+
+routes {
+    route "default" {
+        matches {
+            path-prefix "/"
+        }
+        upstream "backend"
+        filters "modsec"
+    }
+}
+```
+
+`failure-mode "closed"` on the filter rejects requests while the agent is unreachable; `"open"` forwards them uninspected instead.
 
 ## Configuration
 
-### Command Line
+| Option | Environment | Default | Meaning |
+|---|---|---|---|
+| `--socket` | `AGENT_SOCKET` | `/tmp/zentinel-modsec.sock` | Unix socket to listen on |
+| `--grpc-address` | `AGENT_GRPC_ADDRESS` | unset | Listen on gRPC at this address (e.g. `127.0.0.1:50051`) instead of the socket |
+| `--rules` | `MODSEC_RULES` | none | Rule file or glob; repeat the flag or comma-separate. Loaded in order, so put `crs-setup.conf` first |
+| `--block-mode` | `MODSEC_BLOCK_MODE` | `true` | Block on an intervention; `false` is detect-only |
+| `--exclude-paths` | `MODSEC_EXCLUDE_PATHS` | none | Comma-separated path prefixes that skip inspection |
+| `--body-inspection` | `MODSEC_BODY_INSPECTION` | `true` | Inspect request bodies |
+| `--max-body-size` | `MODSEC_MAX_BODY_SIZE` | `1048576` | Largest body inspected, in bytes; larger bodies pass uninspected |
+| `--response-inspection` | `MODSEC_RESPONSE_INSPECTION` | `false` | Accepted, not implemented |
+| `-v`, `--verbose` | `MODSEC_VERBOSE` | `false` | Debug logging |
 
-```bash
-zentinel-modsec-agent \
-  --socket /var/run/zentinel/modsec.sock \
-  --rules /etc/modsecurity/crs/crs-setup.conf \
-  --rules "/etc/modsecurity/crs/rules/*.conf"
-```
+The same settings can come from a `config { }` block on the proxy's agent definition. Paranoia level, anomaly thresholds and exclusions are set in the rules themselves (`crs-setup.conf`), as with any ModSecurity deployment.
 
-### Environment Variables
+## How it works
 
-| Option | Env Var | Description | Default |
-|--------|---------|-------------|---------|
-| `--socket` | `AGENT_SOCKET` | Unix socket path | `/tmp/zentinel-modsec.sock` |
-| `--grpc-address` | `AGENT_GRPC_ADDRESS` | gRPC listen address (e.g., `0.0.0.0:50051`) | - |
-| `--rules` | `MODSEC_RULES` | Paths to rule files (supports glob patterns like `*.conf`) | - |
-| `--block-mode` | `MODSEC_BLOCK_MODE` | Block (true) or detect-only (false) | `true` |
-| `--exclude-paths` | `MODSEC_EXCLUDE_PATHS` | Paths to exclude (comma-separated) | - |
-| `--body-inspection` | `MODSEC_BODY_INSPECTION` | Enable request body inspection | `true` |
-| `--max-body-size` | `MODSEC_MAX_BODY_SIZE` | Maximum body size to inspect | `1048576` (1MB) |
-| `--response-inspection` | `MODSEC_RESPONSE_INSPECTION` | Enable response body inspection | `false` |
-| `--verbose`, `-v` | `MODSEC_VERBOSE` | Enable debug logging | `false` |
+On request headers the agent runs a ModSecurity transaction on the URI, query string and headers, through phases 1 and 2 with an empty body. If that passes and body inspection is on, it buffers the body and runs the transaction again with it when the last chunk arrives. At most 100,000 requests are held at once, each until its body ends, its response starts, or 120 s pass without a chunk.
 
-### Zentinel Configuration
+| Outcome | What the agent returns |
+|---|---|
+| Intervention, block mode | The rule's status, body `Forbidden`, and `X-WAF-Blocked`, `X-WAF-Message` response headers |
+| Intervention, detect-only | Allow, with `X-WAF-Detected` added to the request sent upstream |
+| Engine error | Allow, logged as a warning |
+| A body it cannot inspect, or the pending-request limit reached, block mode | `403` (fail-closed); detect-only allows and logs a warning |
 
-```kdl
-agent "modsec" {
-    socket "/var/run/zentinel/modsec.sock"
-    timeout 100ms
-    events "request_headers" "request_body_chunk" "response_body_chunk"
-}
-
-route {
-    match { path-prefix "/" }
-    agents "modsec"
-    upstream "backend"
-}
-```
-
-## OWASP CRS Setup
-
-### Download CRS
-
-```bash
-# Clone the CRS repository
-sudo mkdir -p /etc/modsecurity
-sudo git clone https://github.com/coreruleset/coreruleset /etc/modsecurity/crs
-
-# Copy example configuration
-sudo cp /etc/modsecurity/crs/crs-setup.conf.example /etc/modsecurity/crs/crs-setup.conf
-```
-
-### Run with CRS
-
-```bash
-zentinel-modsec-agent \
-  --socket /var/run/zentinel/modsec.sock \
-  --rules /etc/modsecurity/crs/crs-setup.conf \
-  --rules "/etc/modsecurity/crs/rules/*.conf"
-```
-
-## Paranoia Levels
-
-| Level | Description | Use Case |
-|-------|-------------|----------|
-| 1 | Standard protection, minimal false positives | Production - most applications |
-| 2 | Elevated protection, some false positives | Security-sensitive apps |
-| 3 | High protection, moderate false positives | Staging/testing, or with tuning |
-| 4 | Maximum protection, high false positives | Security research |
-
-Configure in `/etc/modsecurity/crs/crs-setup.conf`:
-
-```apache
-SecAction "id:900000,phase:1,pass,t:none,nolog,setvar:tx.blocking_paranoia_level=1"
-```
-
-## Response Headers
-
-| Header | Description |
-|--------|-------------|
-| `X-WAF-Blocked` | `true` if request was blocked |
-| `X-WAF-Message` | ModSecurity message |
-| `X-WAF-Detected` | Detection message (detect-only mode) |
-
-## CRS Rule Categories
-
-| File | Protection |
-|------|------------|
-| REQUEST-913-* | Scanner detection |
-| REQUEST-920-* | Protocol enforcement |
-| REQUEST-930-* | Local file inclusion (LFI) |
-| REQUEST-931-* | Remote file inclusion (RFI) |
-| REQUEST-932-* | Remote code execution (RCE) |
-| REQUEST-941-* | Cross-site scripting (XSS) |
-| REQUEST-942-* | SQL injection |
-| REQUEST-943-* | Session fixation |
-| REQUEST-944-* | Java attacks |
-| RESPONSE-950-* | Data leakage |
-
-## Comparison with WAF Agent
-
-| Feature | ModSecurity | WAF |
-|---------|-------------|-----|
-| Detection Rules | 800+ CRS rules | 285 Rust rules |
-| SecLang Support | Yes | No |
-| Custom Rules | Yes | No |
-| Anomaly Scoring | Via CRS | Built-in |
-| API Security | Basic | GraphQL, JWT, Schema |
-| Dependencies | libmodsecurity (C) | Pure Rust |
-| Binary Size | ~50MB | ~5MB |
-| Installation | Requires libmodsecurity | `zentinel bundle install` |
-
-> Independent testing with [wafworth](https://zentinelproxy.io/blog/waf-agent-comparison/) (598 test cases, 18 OWASP categories) compared all three WAF engines. See the [full comparison](https://zentinelproxy.io/blog/waf-agent-comparison/) for detection rates, false positive rates, and per-category breakdowns.
-
-**Use ModSecurity when:**
-- You need full OWASP CRS compatibility
-- You have existing ModSecurity/SecLang rules
-- You require comprehensive protection
-
-**Use [WAF agent](/agents/waf/) when:**
-- You want anomaly scoring, API security (GraphQL, JWT, schema validation), and bot detection
-- You want zero-dependency deployment (pure Rust, ~5MB binary)
-- You need sub-microsecond latency with minimal resources
-
-## Related Agents
-
-| Agent | Integration |
-|-------|-------------|
-| **WAF** | Lightweight, pure Rust alternative |
-| **AI Gateway** | AI-specific security controls |
-| **Auth** | Combine with authentication |
-
-> **Note:** For rate limiting, use [Zentinel's built-in rate limiting](https://docs.zentinelproxy.io/configuration/limits/) instead of an agent.
+A blocked request is logged with the triggering rule id, every rule that matched and the triggering rule's `msg`; rule ids are never sent to the client. See the [README](https://github.com/zentinelproxy/zentinel-agent-modsec#readme) for the `config { }` block, logging and development notes.

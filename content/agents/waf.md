@@ -7,7 +7,6 @@ description = "Pure Rust WAF with 285 detection rules, anomaly scoring, API secu
 
 [extra]
 name = "waf"
-version = "0.3.0"
 repository = "zentinelproxy/zentinel-agent-waf"
 binary_name = "zentinel-waf-agent"
 install_cmd = "zentinel bundle install waf"
@@ -22,7 +21,6 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/waf/"
-bundle_included = true
 bundle_group = "Core agents"
 language = "Rust"
 +++
@@ -128,14 +126,15 @@ The bundle command downloads the correct binary for your platform and installs i
 
 ### From Source
 
-`zentinel-agent-waf` is not published on crates.io, and it depends on
-the protocol crate through a path dependency, so neither `cargo install`
-nor `cargo install --git` works. Build it with the
-[zentinel](https://github.com/zentinelproxy/zentinel) repository checked out
-**next to** it:
+The crate is not on crates.io; install it from the repository:
 
 ```bash
-git clone https://github.com/zentinelproxy/zentinel
+cargo install --locked --git https://github.com/zentinelproxy/zentinel-agent-waf
+```
+
+Or build a checkout:
+
+```bash
 git clone https://github.com/zentinelproxy/zentinel-agent-waf
 cd zentinel-agent-waf
 cargo build --release
@@ -180,22 +179,22 @@ helm install zentinel-waf ./deploy/helm/zentinel-waf \
 # UDS transport (default)
 zentinel-waf-agent \
   --socket /var/run/zentinel/waf.sock \
-  --paranoia-level 2 \
-  --block-mode true
+  --paranoia-level 2
 
 # gRPC transport (v2 protocol)
 zentinel-waf-agent \
   --grpc-address "[::1]:50051" \
-  --paranoia-level 2 \
-  --block-mode true
+  --paranoia-level 2
 ```
+
+Block mode is on by default. The boolean options are switches and take no value (`--block-mode false` is rejected); turn one off with its environment variable, e.g. `WAF_BLOCK_MODE=false`.
 
 ### Environment Variables
 
 | Option | Env Var | Description | Default |
 |--------|---------|-------------|---------|
 | `--socket` | `AGENT_SOCKET` | Unix socket path | `/tmp/zentinel-waf.sock` |
-| `--grpc-address` | `GRPC_ADDRESS` | gRPC listen address (v2 protocol) | - |
+| `--grpc-address` | `AGENT_GRPC_ADDRESS` | gRPC listen address (v2 protocol) | - |
 | `--paranoia-level` | `WAF_PARANOIA_LEVEL` | Sensitivity (1-4) | `1` |
 | `--sqli` | `WAF_SQLI` | SQL injection detection | `true` |
 | `--xss` | `WAF_XSS` | XSS detection | `true` |
@@ -215,16 +214,22 @@ zentinel-waf-agent \
 
 ### Zentinel Configuration
 
+Define the agent, attach it to routes through an agent filter, and subscribe it to the events it inspects. `response_body` is only useful with `--response-inspection`, and `websocket_frame` with `--websocket-inspection` and a route that sets `websocket-inspection #true`:
+
 ```kdl
 agents {
     // UDS transport
-    agent "waf" {
-        type "custom"
-        transport "unix_socket" {
-            path "/var/run/zentinel/waf.sock"
-        }
-        events "request_headers" "request_body_chunk" "response_body_chunk" "websocket_frame"
+    agent "waf" type="waf" {
+        unix-socket "/var/run/zentinel/waf.sock"
+        events "request_headers" "request_body" "response_body" "websocket_frame"
         timeout-ms 50
+    }
+}
+
+filters {
+    filter "waf" {
+        type "agent"
+        agent "waf"
         failure-mode "open"
     }
 }
@@ -233,30 +238,48 @@ routes {
     route "api" {
         matches { path-prefix "/api" }
         upstream "backend"
-        agents "waf"
+        filters "waf"
     }
 }
 ```
+
+The filter's `failure-mode "open"` forwards requests uninspected while the agent is unreachable; `"closed"` rejects them.
 
 #### gRPC Transport (v2)
 
 ```kdl
 agents {
-    agent "waf" {
-        type "custom"
-        transport "grpc" {
-            address "127.0.0.1:50051"
-        }
-        events "request_headers" "request_body_chunk" "response_body_chunk" "websocket_frame"
+    agent "waf" type="waf" {
+        grpc "http://127.0.0.1:50051"
+        events "request_headers" "request_body" "response_body" "websocket_frame"
         timeout-ms 50
-        failure-mode "open"
     }
 }
 ```
 
 ### JSON Configuration
 
-Full configuration via the agent protocol:
+The agent also takes its settings from the `config { }` block of its agent definition, which the proxy sends on every connection. The block is laid over the current settings (a key it leaves out keeps its value), and an unknown key rejects it. For example:
+
+```kdl
+agents {
+    agent "waf" type="waf" {
+        unix-socket "/var/run/zentinel/waf.sock"
+        events "request_headers" "request_body"
+
+        config {
+            paranoia-level 2
+            exclude-paths "/health" "/metrics"
+            scoring {
+                block-threshold 25
+                log-threshold 10
+            }
+        }
+    }
+}
+```
+
+The full configuration, in the JSON form the agent receives:
 
 ```json
 {
@@ -268,9 +291,9 @@ Full configuration via the agent protocol:
   },
   "rules": {
     "enabled": ["942*", "941*", "932*"],
-    "disabled": ["942100"],
+    "disabled": [942100],
     "exclusions": [{
-      "rules": ["942110"],
+      "rules": [942110],
       "conditions": { "paths": ["/api/admin"] }
     }]
   },
@@ -281,15 +304,15 @@ Full configuration via the agent protocol:
   },
   "bot-detection": {
     "enabled": true,
-    "timing-analysis": true
+    "timing-detection": true
   },
   "sensitive-data": {
     "enabled": true,
-    "mask-in-logs": true
+    "credit-card-detection": true
   },
   "threat-intel": {
     "enabled": true,
-    "block-tor-exit-nodes": true
+    "ip-reputation-enabled": true
   },
   "virtual-patching": {
     "enabled": true,
@@ -419,7 +442,7 @@ Total Score = Σ(rule_score × severity_multiplier × location_weight)
 {
   "bot-detection": {
     "enabled": true,
-    "timing-analysis": true,
+    "timing-detection": true,
     "block-scanners": true,
     "verify-good-bots": true
   }
@@ -446,7 +469,7 @@ Detects and optionally masks sensitive data in responses:
 {
   "sensitive-data": {
     "enabled": true,
-    "mask-in-logs": true,
+    "credit-card-detection": true,
     "patterns": ["credit-card", "ssn", "aws-key"]
   }
 }

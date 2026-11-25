@@ -14,17 +14,18 @@ protocol_version = "v2"
 description = "Multi-language policy evaluation agent supporting Cedar and Rego/OPA for fine-grained authorization decisions."
 author = "Zentinel Core Team"
 license = "Apache-2.0"
-status = "beta"
+status = "experimental"
 category = "identity"
 tags = ["policy", "access-control", "haskell", "dsl", "authorization"]
 min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/policy/"
-bundle_included = false
 bundle_group = "Identity agents"
 language = "Haskell"
 +++
+
+> **Experimental. It does not work with the Zentinel proxy today.** The agent uses its own socket framing, so it cannot complete an agent protocol v2 handshake with the proxy (see [Zentinel Proxy Configuration](#zentinel-proxy-configuration) below and the [README](https://github.com/zentinelproxy/zentinel-agent-policy#readme)).
 
 ## Overview
 
@@ -101,24 +102,19 @@ cabal build
 
 ### Command Line
 
+Policies are listed in the YAML configuration file (below); there is no flag for a policy file.
+
 ```bash
-# Start with Cedar policy
+# Policies from policy.yaml, engine chosen from each file's extension
+zentinel-policy-agent \
+  --socket /var/run/zentinel/policy.sock \
+  --config policy.yaml
+
+# Force the Cedar engine
 zentinel-policy-agent \
   --socket /var/run/zentinel/policy.sock \
   --engine cedar \
-  --policy-file /etc/zentinel/policies/authz.cedar
-
-# Start with Rego policy
-zentinel-policy-agent \
-  --socket /var/run/zentinel/policy.sock \
-  --engine rego \
-  --policy-file /etc/zentinel/policies/authz.rego
-
-# Auto-detect engine from file extension
-zentinel-policy-agent \
-  --socket /var/run/zentinel/policy.sock \
-  --engine auto \
-  --policy-file /etc/zentinel/policies/authz.cedar
+  --config policy.yaml
 ```
 
 ### Configuration File
@@ -126,16 +122,16 @@ zentinel-policy-agent \
 Create a `policy.yaml` configuration file:
 
 ```yaml
-engine: cedar  # or "rego" or "auto"
+engine: CedarEngine  # or RegoEngine, AutoEngine
 policies:
   - type: file
     path: /etc/zentinel/policies/authz.cedar
-default_decision: deny
+default_decision: Deny
 cache:
   enabled: true
   ttl_seconds: 60
   max_entries: 10000
-socket_path: /var/run/zentinel/policy.sock
+socket: /var/run/zentinel/policy.sock
 log_level: info
 ```
 
@@ -149,15 +145,21 @@ zentinel-policy-agent --config policy.yaml
 
 ### Zentinel Proxy Configuration
 
+> **Note:** The agent does not work with the Zentinel proxy today. It uses its own socket framing, so it cannot complete an agent protocol v2 handshake with the proxy. The configuration below is what the proxy expects once it does. The agent takes no settings from the proxy's `config { }` block; its settings come from its YAML file.
+
 ```kdl
 agents {
     agent "policy" {
-        type "custom"
-        transport "unix_socket" {
-            path "/var/run/zentinel/policy.sock"
-        }
+        unix-socket "/var/run/zentinel/policy.sock"
         events "request_headers"
         timeout-ms 100
+    }
+}
+
+filters {
+    filter "policy" {
+        type "agent"
+        agent "policy"
         failure-mode "closed"
     }
 }
@@ -166,7 +168,7 @@ routes {
     route "api" {
         matches { path-prefix "/api" }
         upstream "backend"
-        agents "policy"
+        filters "policy"
     }
 }
 ```
@@ -175,23 +177,20 @@ routes {
 
 | Option | Environment | Description | Default |
 |--------|-------------|-------------|---------|
-| `--socket` | `AGENT_SOCKET` | Unix socket path | `/tmp/zentinel-policy.sock` |
-| `--config` | `CONFIG_FILE` | Path to YAML config file | - |
-| `--engine` | `POLICY_ENGINE` | Engine: `cedar`, `rego`, `auto` | `auto` |
-| `--policy-file` | `POLICY_FILE` | Path to policy file | - |
-| `--default-decision` | `DEFAULT_DECISION` | Default: `allow` or `deny` | `deny` |
-| `--cache-enabled` | `CACHE_ENABLED` | Enable decision caching | `true` |
-| `--cache-ttl` | `CACHE_TTL` | Cache TTL in seconds | `60` |
-| `--log-level` | `LOG_LEVEL` | Log level: debug, info, warn, error | `info` |
+| `-s`, `--socket` | `AGENT_SOCKET` | Unix socket path | `/tmp/zentinel-policy.sock` |
+| `-c`, `--config` | `POLICY_CONFIG` | Path to YAML config file | - |
+| `-e`, `--engine` | `POLICY_ENGINE` | Engine: `cedar`, `rego` (or `opa`), `auto` | `auto` |
+| `-l`, `--log-level` | `LOG_LEVEL` | Log level: debug, info, warn, error | `info` |
+| `-p`, `--policy-dir` | - | Parsed but not used | - |
 
 ### Configuration File Options
 
 ```yaml
-# Policy engine: cedar, rego, or auto (detect from file extension)
-engine: auto
+# Policy engine: CedarEngine, RegoEngine, or AutoEngine (detect from file extension)
+engine: AutoEngine
 
 # Socket path for Zentinel proxy connection
-socket_path: /var/run/zentinel/policy.sock
+socket: /var/run/zentinel/policy.sock
 
 # Policy sources
 policies:
@@ -204,8 +203,8 @@ policies:
       permit(principal, action, resource)
       when { resource.path like "/public/*" };
 
-# Default decision when no policy matches or on error
-default_decision: deny
+# Default decision when no policy matches or on error: Allow or Deny
+default_decision: Deny
 
 # Decision caching
 cache:
@@ -213,30 +212,17 @@ cache:
   ttl_seconds: 60
   max_entries: 10000
 
-# Input mapping (how to extract principal/action/resource from requests)
-input_mapping:
-  principal:
-    source: header
-    name: X-User-Id
-  action:
-    get_maps_to: read
-    post_maps_to: create
-    put_maps_to: update
-    patch_maps_to: update
-    delete_maps_to: delete
-    default: read
-  resource:
-    pattern: "/api/{resource_type}/{resource_id}"
-
 # Logging
 log_level: info
 
 # Audit logging
 audit:
   enabled: true
-  log_allows: false
-  log_denies: true
+  include_input: true
+  include_policies: false
 ```
+
+`input_mapping` is decoded with generic instances (Haskell field and constructor names). Without it, the principal comes from the `X-User-ID` header, the resource from the path pattern `/api/{resource_type}/{resource_id}`, and the action from the method (`GET` read, `POST` create, `PUT`/`PATCH` update, `DELETE` delete, otherwise access).
 
 ## Policy Examples
 
@@ -459,22 +445,29 @@ For complex setups, use both agents:
 ```kdl
 agents {
     // Auth agent handles authentication
-    agent "auth" {
-        transport "unix_socket" {
-            path "/var/run/zentinel/auth.sock"
-        }
+    agent "auth" type="auth" {
+        unix-socket "/var/run/zentinel/auth.sock"
         events "request_headers"
         timeout-ms 100
-        failure-mode "closed"
     }
 
     // Policy agent handles fine-grained authorization
     agent "policy" {
-        transport "unix_socket" {
-            path "/var/run/zentinel/policy.sock"
-        }
+        unix-socket "/var/run/zentinel/policy.sock"
         events "request_headers"
         timeout-ms 100
+    }
+}
+
+filters {
+    filter "auth" {
+        type "agent"
+        agent "auth"
+        failure-mode "closed"
+    }
+    filter "policy" {
+        type "agent"
+        agent "policy"
         failure-mode "closed"
     }
 }
@@ -484,7 +477,7 @@ routes {
         matches { path-prefix "/api" }
         upstream "backend"
         // Auth runs first (authenticates), then policy (authorizes)
-        agents "auth" "policy"
+        filters "auth" "policy"
     }
 }
 ```

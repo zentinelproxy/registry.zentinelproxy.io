@@ -1,0 +1,56 @@
+# Bundle drift: do the registry cards still show the bundle the zentinel
+# binary embeds, and does every asset it lists exist?
+#
+# The version and the "In the bundle" badge of a bundled agent are rendered
+# from data/bundle-versions.lock, a vendored copy of zentinel's
+# bundle-versions.lock (the same copy api.zentinelproxy.io keeps). Before
+# this, each card stated its own version, and by November 2026 nearly every
+# card named a release one or more minor versions old.
+#
+# Fails when the copy differs from zentinel's main, or when an asset URL it
+# points at does not download (zentinel's scripts/check-bundle-lock.py, the
+# same check zentinel's CI runs). Fix a failure by copying zentinel's file
+# here, never by editing the copy: change the lock in zentinel first.
+name: Bundle drift
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drift:
+    name: data/bundle-versions.lock matches zentinel and its assets exist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: registry
+
+      - uses: actions/checkout@v4
+        with:
+          repository: zentinelproxy/zentinel
+          ref: main
+          path: zentinel
+          sparse-checkout: |
+            bundle-versions.lock
+            scripts/check-bundle-lock.py
+          sparse-checkout-cone-mode: false
+
+      - name: Compare with zentinel's bundle-versions.lock
+        run: |
+          if ! cmp -s zentinel/bundle-versions.lock registry/data/bundle-versions.lock; then
+            echo "::error file=data/bundle-versions.lock::differs from zentinelproxy/zentinel main:bundle-versions.lock; copy it here"
+            diff -u zentinel/bundle-versions.lock registry/data/bundle-versions.lock || true
+            exit 1
+          fi
+
+      - name: Check every asset exists
+        run: python3 zentinel/scripts/check-bundle-lock.py registry/data/bundle-versions.lock

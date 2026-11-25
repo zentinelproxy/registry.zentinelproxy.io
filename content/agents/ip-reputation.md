@@ -7,7 +7,6 @@ description = "IP threat intelligence with AbuseIPDB integration, file-based blo
 
 [extra]
 name = "ip-reputation"
-version = "0.4.0"
 repository = "zentinelproxy/zentinel-agent-ip-reputation"
 binary_name = "zentinel-ip-reputation-agent"
 install_cmd = "zentinel bundle install ip-reputation"
@@ -22,7 +21,6 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/ip-reputation/"
-bundle_included = true
 bundle_group = "Security agents"
 language = "Rust"
 +++

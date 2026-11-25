@@ -7,7 +7,6 @@ description = "SOAP-specific security controls including envelope validation, WS
 
 [extra]
 name = "soap"
-version = "0.4.0"
 repository = "zentinelproxy/zentinel-agent-soap"
 binary_name = "zentinel-soap-agent"
 install_cmd = "zentinel bundle install soap"
@@ -22,7 +21,6 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/soap/"
-bundle_included = true
 bundle_group = "API security agents"
 language = "Rust"
 +++
@@ -154,17 +152,30 @@ body_validation:
 ### Zentinel Configuration
 
 ```kdl
-agent "soap" type="custom" {
-    grpc "http://127.0.0.1:50051"
-    timeout-ms 100
-    events "request_headers" "request_body"
-    failure-mode "open"
+agents {
+    agent "soap" type="custom" {
+        grpc "http://127.0.0.1:50051"
+        events "request_headers" "request_body"
+        timeout-ms 100
+    }
 }
 
-route {
-    match { path "/ws/*" }
-    agents "soap"
-    upstream "soap-backend"
+filters {
+    filter "soap" {
+        type "agent"
+        agent "soap"
+        failure-mode "open"
+    }
+}
+
+routes {
+    route "soap" {
+        matches {
+            path-prefix "/ws/"
+        }
+        upstream "soap-backend"
+        filters "soap"
+    }
 }
 ```
 

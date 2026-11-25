@@ -3,16 +3,15 @@ title = "Auth"
 weight = 30
 template = "agent.html"
 path = "auth"
-description = "Authentication and authorization agent supporting JWT, OIDC, API keys, Basic auth, SAML SSO, mTLS, Cedar policies, and token exchange."
+description = "Authentication and authorization agent supporting JWT, OIDC, API keys, Basic auth, SAML SSO and Cedar policies."
 
 [extra]
 name = "auth"
-version = "0.2.0"
 repository = "zentinelproxy/zentinel-agent-auth"
 binary_name = "zentinel-auth-agent"
 install_cmd = "cargo install --git https://github.com/zentinelproxy/zentinel-agent-auth"
 protocol_version = "v2"
-description = "Authentication and authorization agent supporting JWT, OIDC, API keys, Basic auth, SAML SSO, mTLS, Cedar policies, and token exchange."
+description = "Authentication and authorization agent supporting JWT, OIDC, API keys, Basic auth, SAML SSO and Cedar policies."
 author = "Zentinel Core Team"
 license = "Apache-2.0"
 status = "stable"
@@ -22,14 +21,13 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/auth/"
-bundle_included = false
 bundle_group = "Identity agents"
 language = "Rust"
 +++
 
 ## Overview
 
-The Auth agent provides comprehensive authentication and authorization for your services. It supports multiple authentication methods including JWT, OIDC/OAuth 2.0, API keys, Basic auth, SAML SSO, and mTLS client certificates. Authorization is powered by the Cedar policy engine for fine-grained access control.
+The Auth agent provides comprehensive authentication and authorization for your services. It supports JWT, OIDC/OAuth 2.0, API keys, Basic auth and SAML SSO. Authorization is powered by the Cedar policy engine for fine-grained access control. mTLS client certificates and token exchange are not available: a configuration that enables either is refused (see below).
 
 ## Features
 
@@ -39,13 +37,13 @@ The Auth agent provides comprehensive authentication and authorization for your 
 - **API Keys**: Simple header-based authentication
 - **Basic Auth**: Username/password authentication (RFC 7617)
 - **SAML SSO**: Enterprise single sign-on with SP-initiated flow
-- **mTLS Client Certificates**: X.509 certificate-based authentication
+- **mTLS Client Certificates**: present in the code but refused when enabled (see below)
 
 ### Authorization (AuthZ)
 - **Cedar Policy Engine**: Policy-as-code authorization (principal, action, resource evaluation)
 
 ### Token Services
-- **Token Exchange (RFC 8693)**: Convert between token types (SAML→JWT, external→internal)
+- **Token Exchange (RFC 8693)**: present in the code but refused when enabled (see below)
 
 ### General
 - **Session Persistence**: Built-in session store using embedded database
@@ -95,10 +93,10 @@ zentinel-auth-agent \
   --socket /var/run/zentinel/auth.sock \
   --api-keys "sk_live_abc123:production,sk_test_xyz:development"
 
-# With Basic auth
+# With Basic auth (user:bcrypt-hash pairs, e.g. from `htpasswd -nbB user password`)
 zentinel-auth-agent \
   --socket /var/run/zentinel/auth.sock \
-  --basic-auth-users "admin:secretpass,readonly:userpass"
+  --basic-auth-users 'admin:$2y$05$Cqx2TDOpYlUfFzE9E4wzIeRphTG.VlpbCuHZhjw5wfD5TQbEstx5i'
 ```
 
 ### Environment Variables
@@ -115,17 +113,19 @@ export API_KEYS="sk_live_abc123:production"
 
 ### Zentinel Proxy Configuration
 
+The agent block's `config { }` is sent to the agent on every connection and
+applied over its command-line flags. `api-keys` and `basic-auth-users` are
+lists: give one argument per entry (a single argument arrives as a string,
+which the agent rejects). A configuration the agent rejects makes the proxy
+stop using it, and the filter's `failure-mode` applies.
+
 ```kdl
 agents {
     // UDS transport
-    agent "auth" {
-        type "custom"
-        transport "unix_socket" {
-            path "/var/run/zentinel/auth.sock"
-        }
-        events "request_headers" "request_body_chunk"
+    agent "auth" type="auth" {
+        unix-socket "/var/run/zentinel/auth.sock"
+        events "request_headers"
         timeout-ms 100
-        failure-mode "closed"
 
         config {
             // JWT configuration
@@ -134,12 +134,12 @@ agents {
             jwt-issuer "https://auth.example.com"
             jwt-audience "my-api"
 
-            // API keys (key:name pairs)
-            api-keys "sk_live_abc123:production,sk_test_xyz:staging"
+            // API keys (key:name pairs, one argument each)
+            api-keys "sk_live_abc123:production" "sk_test_xyz:staging"
             api-key-header "X-API-Key"
 
-            // Basic auth (user:password pairs)
-            basic-auth-users "admin:secret,readonly:password"
+            // Basic auth (user:bcrypt-hash pairs, one argument each)
+            basic-auth-users "admin:$2y$05$Cqx2TDOpYlUfFzE9E4wzIeRphTG.VlpbCuHZhjw5wfD5TQbEstx5i" "readonly:$2y$05$nM6ZInHwf/jWy4a0ceKMc.xR87p3alOnGlMbJz95pacGhX.vdTA9u"
 
             // Headers added on successful auth
             user-id-header "X-User-Id"
@@ -151,11 +151,19 @@ agents {
     }
 }
 
+filters {
+    filter "auth" {
+        type "agent"
+        agent "auth"
+        failure-mode "closed"
+    }
+}
+
 routes {
     route "api" {
         matches { path-prefix "/api" }
         upstream "backend"
-        agents "auth"
+        filters "auth"
     }
 }
 ```
@@ -164,14 +172,10 @@ routes {
 
 ```kdl
 agents {
-    agent "auth" {
-        type "custom"
-        transport "grpc" {
-            address "127.0.0.1:50051"
-        }
-        events "request_headers" "request_body_chunk"
+    agent "auth" type="auth" {
+        grpc "127.0.0.1:50051"
+        events "request_headers"
         timeout-ms 100
-        failure-mode "closed"
     }
 }
 ```
@@ -184,12 +188,13 @@ agents {
 | `--grpc-address` | `GRPC_ADDRESS` | gRPC listen address (v2 protocol) | - |
 | `--jwt-secret` | `JWT_SECRET` | JWT secret key (HS256) | - |
 | `--jwt-public-key` | `JWT_PUBLIC_KEY` | JWT public key file (RS256/ES256) | - |
-| `--jwt-algorithm` | `JWT_ALGORITHM` | Algorithm: HS256, RS256, ES256 | `HS256` |
+| `--jwt-algorithm` | `JWT_ALGORITHM` | Algorithm: HS256, HS384, HS512, RS256, RS384, RS512, ES256, ES384 | `HS256` |
 | `--jwt-issuer` | `JWT_ISSUER` | Required issuer claim | - |
 | `--jwt-audience` | `JWT_AUDIENCE` | Required audience claim | - |
 | `--api-keys` | `API_KEYS` | API keys as `key:name,key:name` | - |
 | `--api-key-header` | `API_KEY_HEADER` | API key header name | `X-API-Key` |
-| `--basic-auth-users` | `BASIC_AUTH_USERS` | Users as `user:pass,user:pass` | - |
+| `--basic-auth-users` | `BASIC_AUTH_USERS` | Users as `user:hash,user:hash` (bcrypt hashes) | - |
+| `--basic-auth-allow-plaintext` | `BASIC_AUTH_ALLOW_PLAINTEXT` | Accept plain-text passwords in `--basic-auth-users` (not recommended) | `false` |
 | `--user-id-header` | `USER_ID_HEADER` | Header for user ID | `X-User-Id` |
 | `--auth-method-header` | `AUTH_METHOD_HEADER` | Header for auth method | `X-Auth-Method` |
 | `--fail-open` | `FAIL_OPEN` | Allow on auth failure | `false` |
@@ -231,7 +236,8 @@ curl -H "X-API-Key: sk_live_abc123" http://localhost:8080/api
 ### Basic Auth
 
 ```bash
-zentinel-auth-agent --basic-auth-users "admin:secretpass,user:userpass"
+# admin:secretpass, hashed with `htpasswd -nbB admin secretpass`
+zentinel-auth-agent --basic-auth-users 'admin:$2y$05$Cqx2TDOpYlUfFzE9E4wzIeRphTG.VlpbCuHZhjw5wfD5TQbEstx5i'
 ```
 
 Client request:
@@ -244,14 +250,21 @@ curl -u "admin:secretpass" http://localhost:8080/api
 OIDC authentication with automatic JWKS key fetching and rotation:
 
 ```kdl
-config {
-    oidc {
-        enabled #true
-        issuer "https://auth.example.com"
-        jwks-url "https://auth.example.com/.well-known/jwks.json"
-        audience "my-api"
-        required-scopes "read" "write"
-        jwks-refresh-secs 3600
+agents {
+    agent "auth" type="auth" {
+        unix-socket "/var/run/zentinel/auth.sock"
+        events "request_headers"
+
+        config {
+            oidc {
+                enabled #true
+                issuer "https://auth.example.com"
+                jwks-url "https://auth.example.com/.well-known/jwks.json"
+                audience "my-api"
+                required-scopes "read" "write"
+                jwks-refresh-secs 3600
+            }
+        }
     }
 }
 ```
@@ -269,14 +282,21 @@ curl -H "Authorization: Bearer <oauth2-access-token>" http://localhost:8080/api
 | `issuer` | string | *required* | Expected token issuer |
 | `jwks-url` | string | *required* | URL to fetch JWKS |
 | `audience` | string | - | Expected audience claim |
-| `required-scopes` | array | `[]` | Scopes that must be present |
+| `required-scopes` | array | `[]` | Scopes that must be present; give two or more as separate arguments (a single scope arrives as a string, which the agent rejects) |
 | `jwks-refresh-secs` | int | `3600` | JWKS cache refresh interval |
 | `clock-skew-secs` | int | `30` | Clock tolerance |
+| `user-id-claim` | string | `sub` | Claim used as the user ID |
+| `scope-claim` | string | `scope` | Claim holding the scopes |
+| `allowed-algorithms` | array | from the JWKS keys | Accepted token `alg` values; `none` and `HS*` are refused |
+| `jwks-min-refetch-secs` | int | `60` | Shortest interval between refetches for an unknown `kid` |
+| `jwks-fetch-timeout-ms` | int | `5000` | JWKS fetch timeout |
 
 #### OIDC Provider Examples
 
+Each `oidc` block below goes inside the agent's `config { }` block, as in the example above.
+
 **Auth0:**
-```kdl
+```fragment,kdl
 oidc {
     enabled #true
     issuer "https://your-tenant.auth0.com/"
@@ -286,7 +306,7 @@ oidc {
 ```
 
 **Okta:**
-```kdl
+```fragment,kdl
 oidc {
     enabled #true
     issuer "https://your-org.okta.com/oauth2/default"
@@ -296,7 +316,7 @@ oidc {
 ```
 
 **Azure AD:**
-```kdl
+```fragment,kdl
 oidc {
     enabled #true
     issuer "https://login.microsoftonline.com/{tenant-id}/v2.0"
@@ -307,45 +327,26 @@ oidc {
 
 ### mTLS Client Certificates
 
-Authenticate services using X.509 client certificates. The Zentinel proxy terminates TLS and forwards the certificate:
+The agent has an mTLS module, but a configuration that enables it (`mtls { enabled #true }` in `config { }`) is rejected whole: the module reads the client certificate from a request header and does not verify its chain, and the proxy neither sets nor strips that header, so any client could claim any certificate ([#6](https://github.com/zentinelproxy/zentinel-agent-auth/issues/6)). It stays refused until the agent protocol carries the certificate the proxy verified in the TLS handshake.
+
+To require client certificates now, verify them in the proxy listener:
 
 ```kdl
-config {
-    mtls {
-        enabled #true
-        client-cert-header "X-Client-Cert"
-        allowed-dns "CN=api-gateway,O=Example Corp" "CN=backend-service,O=Example Corp"
-        allowed-sans "service@example.com"
-        extract-cn-as-user #true
+listeners {
+    listener "https" {
+        address "0.0.0.0:443"
+        protocol "https"
+        tls {
+            cert-file "/etc/zentinel/certs/server.crt"
+            key-file "/etc/zentinel/certs/server.key"
+            ca-file "/etc/ssl/ca.crt"
+            client-auth #true
+        }
     }
 }
 ```
 
-#### Zentinel Proxy mTLS Configuration
-
-```kdl
-listener {
-    tls {
-        client-auth "require"
-        forward-client-cert-header "X-Client-Cert"
-        ca-cert-file "/etc/ssl/ca.crt"
-    }
-}
-```
-
-> **Note:** This KDL block configures the Zentinel proxy listener, not the auth agent.
-
-#### mTLS Options
-
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `enabled` | bool | `false` | Enable mTLS authentication |
-| `client-cert-header` | string | `X-Client-Cert` | Header with client certificate |
-| `ca-cert-path` | string | - | CA cert for chain validation |
-| `allowed-dns` | array | `[]` | Allowed Distinguished Names |
-| `allowed-sans` | array | `[]` | Allowed Subject Alternative Names |
-| `extract-cn-as-user` | bool | `true` | Use CN as user ID |
-| `extract-san-email-as-user` | bool | `false` | Use SAN email as user ID |
+> **Note:** This KDL block configures the Zentinel proxy listener, not the auth agent. The verified certificate is not passed to the agent.
 
 ## SAML SSO
 
@@ -353,44 +354,54 @@ The agent supports SAML 2.0 SP-initiated SSO with built-in session persistence.
 
 ### SAML Configuration
 
+The agent reads the IdP's SAML response from the request body at the ACS path, so the agent subscribes to `request_body` as well.
+
 ```kdl
-agent "auth" {
-    socket "/var/run/zentinel/auth.sock"
-    events "request_headers" "request_body_chunk"
+agents {
+    agent "auth" type="auth" {
+        unix-socket "/var/run/zentinel/auth.sock"
+        events "request_headers" "request_body"
 
-    config {
-        saml {
-            enabled #true
+        config {
+            saml {
+                enabled #true
 
-            // Service Provider settings
-            entity-id "https://app.example.com/sp"
-            acs-url "https://app.example.com/saml/acs"
-            acs-path "/saml/acs"
+                // Service Provider settings
+                entity-id "https://app.example.com/sp"
+                acs-url "https://app.example.com/saml/acs"
+                acs-path "/saml/acs"
 
-            // Identity Provider settings
-            idp-sso-url "https://idp.example.com/sso"
-            idp-entity-id "https://idp.example.com"
+                // Identity Provider settings
+                idp-sso-url "https://idp.example.com/sso"
+                idp-entity-id "https://idp.example.com"
+                // Every response must be signed with this certificate
+                idp-certificate-pem """
+                    -----BEGIN CERTIFICATE-----
+                    MIIC...
+                    -----END CERTIFICATE-----
+                    """
 
-            // Session settings
-            session-ttl-secs 28800  // 8 hours
-            session-store-path "/var/lib/zentinel-auth/sessions.redb"
+                // Session settings
+                session-ttl-secs 28800  // 8 hours
+                session-store-path "/var/lib/zentinel-auth/sessions.redb"
 
-            // Cookie settings
-            session-cookie-name "zentinel_saml_session"
-            cookie-secure #true
-            cookie-http-only #true
-            cookie-same-site "Lax"
+                // Cookie settings
+                session-cookie-name "zentinel_saml_session"
+                cookie-secure #true
+                cookie-http-only #true
+                cookie-same-site "Lax"
 
-            // Attribute mapping (SAML attribute -> HTTP header)
-            attribute-mapping {
-                "email" "X-Auth-Email"
-                "groups" "X-Auth-Groups"
-                "department" "X-Auth-Department"
+                // Attribute mapping (SAML attribute -> HTTP header)
+                attribute-mapping {
+                    "email" "X-Auth-Email"
+                    "groups" "X-Auth-Groups"
+                    "department" "X-Auth-Department"
+                }
+
+                // Path protection
+                protected-paths "/app" "/api" "/admin"
+                excluded-paths "/health" "/metrics" "/public"
             }
-
-            // Path protection
-            protected-paths "/app" "/api" "/admin"
-            excluded-paths "/health" "/metrics" "/public"
         }
     }
 }
@@ -406,11 +417,16 @@ agent "auth" {
 | `acs-path` | string | `/saml/acs` | ACS path for matching |
 | `idp-sso-url` | string | - | IdP SSO endpoint |
 | `idp-entity-id` | string | - | IdP entity ID |
-| `idp-metadata-url` | string | - | IdP metadata URL (alternative) |
+| `idp-certificate-pem` | string | - | IdP signing certificate (PEM); requires `idp-entity-id`. This or `idp-metadata-xml` is required |
+| `idp-metadata-xml` | string | - | IdP metadata XML containing its signing certificate (alternative to `idp-certificate-pem`) |
+| `protected-paths` | array | all paths | Path prefixes that require a SAML session |
+| `excluded-paths` | array | `[]` | Path prefixes never protected |
 | `session-ttl-secs` | int | `28800` | Session lifetime (8 hours) |
 | `session-store-path` | string | `/var/lib/zentinel-auth/sessions.redb` | Session database path |
 | `clock-skew-secs` | int | `300` | Clock tolerance (5 minutes) |
 | `attribute-mapping` | object | `{}` | Map SAML attributes to headers |
+
+`idp-metadata-url` is accepted but not fetched, so it does not supply the signing certificate; a configuration without `idp-certificate-pem` or `idp-metadata-xml` is rejected.
 
 ### SAML Authentication Flow
 
@@ -426,25 +442,31 @@ agent "auth" {
 
 ### IdP Setup Examples
 
+Each `saml` block below goes inside the agent's `config { }` block, as in the example above. Copy the IdP's signing certificate into `idp-certificate-pem`.
+
 #### Okta
 
-```kdl
+```fragment,kdl
 saml {
     enabled #true
     entity-id "https://app.example.com/sp"
     acs-url "https://app.example.com/saml/acs"
-    idp-metadata-url "https://your-org.okta.com/app/exk.../sso/saml/metadata"
+    idp-sso-url "https://your-org.okta.com/app/your-app/exk.../sso/saml"
+    idp-entity-id "http://www.okta.com/exk..."
+    idp-certificate-pem "-----BEGIN CERTIFICATE-----\nMIIC...\n-----END CERTIFICATE-----"
 }
 ```
 
 #### Azure AD
 
-```kdl
+```fragment,kdl
 saml {
     enabled #true
     entity-id "https://app.example.com/sp"
     acs-url "https://app.example.com/saml/acs"
-    idp-metadata-url "https://login.microsoftonline.com/{tenant}/federationmetadata/2007-06/federationmetadata.xml"
+    idp-sso-url "https://login.microsoftonline.com/{tenant}/saml2"
+    idp-entity-id "https://sts.windows.net/{tenant}/"
+    idp-certificate-pem "-----BEGIN CERTIFICATE-----\nMIIC...\n-----END CERTIFICATE-----"
     attribute-mapping {
         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress" "X-Auth-Email"
     }
@@ -453,12 +475,14 @@ saml {
 
 #### Keycloak
 
-```kdl
+```fragment,kdl
 saml {
     enabled #true
     entity-id "https://app.example.com/sp"
     acs-url "https://app.example.com/saml/acs"
-    idp-metadata-url "https://keycloak.example.com/realms/myrealm/protocol/saml/descriptor"
+    idp-sso-url "https://keycloak.example.com/realms/myrealm/protocol/saml"
+    idp-entity-id "https://keycloak.example.com/realms/myrealm"
+    idp-certificate-pem "-----BEGIN CERTIFICATE-----\nMIIC...\n-----END CERTIFICATE-----"
 }
 ```
 
@@ -479,7 +503,7 @@ SAML sessions are persisted using an embedded database (redb), allowing sessions
 |--------|---------|-------------|
 | `session-store-path` | `/var/lib/zentinel-auth/sessions.redb` | Database file path |
 | `session-ttl-secs` | `28800` | Session lifetime (8 hours) |
-| `cleanup-interval-secs` | `300` | Cleanup task interval (5 min) |
+| (not configurable) | `300` | Cleanup task interval (5 min) |
 
 ## Authorization (Cedar Policy Engine)
 
@@ -488,13 +512,20 @@ After authentication, the Cedar policy engine evaluates whether the request is a
 ### Authorization Configuration
 
 ```kdl
-config {
-    authz {
-        enabled #true
-        policy-file "/etc/zentinel/policies/auth.cedar"
-        default-decision "deny"
-        principal-claim "sub"
-        roles-claim "roles"
+agents {
+    agent "auth" type="auth" {
+        unix-socket "/var/run/zentinel/auth.sock"
+        events "request_headers"
+
+        config {
+            authz {
+                enabled #true
+                policy-file "/etc/zentinel/policies/auth.cedar"
+                default-decision "deny"
+                principal-claim "sub"
+                roles-claim "roles"
+            }
+        }
     }
 }
 ```
@@ -509,6 +540,7 @@ config {
 | `default-decision` | string | `deny` | Decision when no policy matches |
 | `principal-claim` | string | `sub` | JWT claim for principal ID |
 | `roles-claim` | string | - | JWT claim containing roles |
+| `log-decisions` | bool | - | Log each authorization decision |
 
 ### Cedar Policy Example
 
@@ -567,67 +599,7 @@ The agent builds Cedar requests with:
 
 ## Token Exchange (RFC 8693)
 
-Exchange one token type for another (e.g., SAML assertion → JWT).
-
-### Token Exchange Configuration
-
-```kdl
-config {
-    token-exchange {
-        enabled #true
-        endpoint-path "/token/exchange"
-        issuer "https://auth.internal.example.com"
-        signing-key-file "/etc/zentinel/jwt-private.pem"
-        signing-algorithm "RS256"
-        token-ttl-secs 3600
-        allowed-exchanges {
-            exchange {
-                subject-token-type "saml2"
-                issued-token-type "access_token"
-            }
-            exchange {
-                subject-token-type "jwt"
-                issued-token-type "access_token"
-            }
-        }
-    }
-}
-```
-
-### Token Exchange Options
-
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `enabled` | bool | `false` | Enable token exchange |
-| `endpoint-path` | string | `/token/exchange` | Exchange endpoint path |
-| `issuer` | string | *required* | Issuer for new tokens |
-| `signing-key-file` | string | *required* | Path to signing key |
-| `signing-algorithm` | string | `RS256` | Algorithm: RS256, ES256, HS256 |
-| `token-ttl-secs` | int | `3600` | Token lifetime |
-| `allowed-exchanges` | array | `[]` | Allowed conversions |
-
-### Token Exchange Request
-
-```bash
-curl -X POST http://localhost:8080/token/exchange \
-  -H "Content-Type: application/x-www-form-urlencoded" \
-  -d "grant_type=urn:ietf:params:oauth:grant-type:token-exchange" \
-  -d "subject_token=<saml_assertion_or_jwt>" \
-  -d "subject_token_type=urn:ietf:params:oauth:token-type:saml2" \
-  -d "requested_token_type=urn:ietf:params:oauth:token-type:access_token" \
-  -d "audience=my-api"
-```
-
-### Token Exchange Response
-
-```json
-{
-  "access_token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9...",
-  "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
-  "token_type": "Bearer",
-  "expires_in": 3600
-}
-```
+The agent has a token exchange module, but a configuration that enables it (`token-exchange { enabled #true }` in `config { }`) is rejected whole: it issues tokens with whatever scope and audience the caller asks for, and `allowed-exchanges` is not checked ([#6](https://github.com/zentinelproxy/zentinel-agent-auth/issues/6)). It stays refused until that check exists.
 
 ## Headers Added
 
@@ -638,8 +610,6 @@ On successful authentication, the agent adds headers to the request:
 | `X-User-Id` | Authenticated user identifier | All |
 | `X-Auth-Method` | Method used: `jwt`, `oidc`, `mtls`, `api_key`, `basic`, `saml` | All |
 | `X-Auth-Claim-{name}` | Token claims (flattened) | JWT, OIDC |
-| `X-Client-Cert-CN` | Certificate Common Name | mTLS |
-| `X-Client-Cert-DN` | Certificate Distinguished Name | mTLS |
 | Custom headers | Via `attribute-mapping` | SAML |
 
 ### JWT Claims Example
@@ -671,12 +641,11 @@ The agent adds `WWW-Authenticate: Bearer realm="zentinel"` header on 401 respons
 
 When multiple auth methods are configured, they are checked in order:
 
-1. **mTLS Client Certificate** - if `X-Client-Cert` header present
-2. **Session cookie** (SAML) - if present and valid
-3. **Authorization: Bearer** (OIDC) - if OIDC configured and header present
-4. **Authorization: Bearer** (JWT) - if JWT configured and header present
+1. **Session cookie** (SAML) - if SAML is enabled for the path and the cookie is valid
+2. **Authorization: Bearer** (OIDC) - if OIDC configured and header present
+3. **Authorization: Bearer** (JWT) - if JWT configured and header present
+4. **Authorization: Basic** - if header present
 5. **API Key header** - if configured header present
-6. **Authorization: Basic** - if header present
 
 The first successful authentication wins. After authentication, if authorization is enabled, the Cedar policy engine evaluates the request.
 
@@ -685,26 +654,30 @@ The first successful authentication wins. After authentication, if authorization
 ### Multi-Method Authentication
 
 ```kdl
-agent "auth" {
-    socket "/var/run/zentinel/auth.sock"
+agents {
+    agent "auth" type="auth" {
+        unix-socket "/var/run/zentinel/auth.sock"
+        events "request_headers" "request_body"
 
-    config {
-        // JWT for API clients
-        jwt-secret "your-secret-key"
-        jwt-issuer "https://auth.example.com"
+        config {
+            // JWT for API clients
+            jwt-secret "your-secret-key-at-least-32-characters"
+            jwt-issuer "https://auth.example.com"
 
-        // API keys for service-to-service
-        api-keys "svc_orders:orders-service,svc_users:users-service"
+            // API keys for service-to-service
+            api-keys "svc_orders:orders-service" "svc_users:users-service"
 
-        // SAML for browser users
-        saml {
-            enabled #true
-            entity-id "https://app.example.com/sp"
-            acs-url "https://app.example.com/saml/acs"
-            idp-sso-url "https://idp.example.com/sso"
-            idp-entity-id "https://idp.example.com"
-            protected-paths "/app" "/dashboard"
-            excluded-paths "/api"  // API uses JWT/API keys
+            // SAML for browser users
+            saml {
+                enabled #true
+                entity-id "https://app.example.com/sp"
+                acs-url "https://app.example.com/saml/acs"
+                idp-sso-url "https://idp.example.com/sso"
+                idp-entity-id "https://idp.example.com"
+                idp-certificate-pem "-----BEGIN CERTIFICATE-----\nMIIC...\n-----END CERTIFICATE-----"
+                protected-paths "/app" "/dashboard"
+                excluded-paths "/api"  // API uses JWT/API keys
+            }
         }
     }
 }
@@ -750,15 +723,14 @@ spec:
 
 1. **Use environment variables** for secrets, not command-line args
 2. **Use RS256/ES256** for JWT in production (asymmetric keys)
-3. **Set `fail-open: false`** for security-critical routes
+3. **Keep `fail-open #false`** (the default) for security-critical routes
 4. **Use HTTPS** for all SAML and OIDC endpoints (required by spec)
 5. **Rotate secrets** regularly (JWT secrets, API keys, signing keys)
 6. **Limit session TTL** based on security requirements
 7. **Secure session store** file permissions (0600)
 8. **Use default deny** for Cedar authorization policies
 9. **Validate JWKS sources** - only configure trusted issuer URLs
-10. **Use CA validation** for mTLS when possible
-11. **Rate limit token exchange** endpoint to prevent abuse
+10. **Verify client certificates in the proxy listener** (`client-auth #true`) rather than in the agent
 
 ## Related Agents
 

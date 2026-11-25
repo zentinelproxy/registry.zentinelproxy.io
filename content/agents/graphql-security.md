@@ -7,7 +7,6 @@ description = "GraphQL-specific security controls including query depth limiting
 
 [extra]
 name = "graphql-security"
-version = "0.4.0"
 repository = "zentinelproxy/zentinel-agent-graphql-security"
 binary_name = "zentinel-graphql-security-agent"
 install_cmd = "zentinel bundle install graphql-security"
@@ -22,7 +21,6 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/graphql-security/"
-bundle_included = true
 bundle_group = "API security agents"
 language = "Rust"
 +++
@@ -166,16 +164,30 @@ persisted_queries:
 ### Zentinel Configuration
 
 ```kdl
-agent "graphql-security" {
-    socket "/var/run/zentinel/graphql.sock"
-    timeout 100ms
-    events "request_headers" "request_body"
+agents {
+    agent "graphql-security" type="custom" {
+        unix-socket "/var/run/zentinel/graphql.sock"
+        events "request_headers" "request_body"
+        timeout-ms 100
+    }
 }
 
-route {
-    match { path "/graphql" }
-    agents "graphql-security"
-    upstream "graphql-backend"
+filters {
+    filter "graphql-security" {
+        type "agent"
+        agent "graphql-security"
+        failure-mode "closed"
+    }
+}
+
+routes {
+    route "graphql" {
+        matches {
+            path "/graphql"
+        }
+        upstream "graphql-backend"
+        filters "graphql-security"
+    }
 }
 ```
 

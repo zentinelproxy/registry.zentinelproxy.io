@@ -7,7 +7,6 @@ description = "API lifecycle management agent with RFC 8594 Sunset headers, usag
 
 [extra]
 name = "api-deprecation"
-version = "0.4.0"
 repository = "zentinelproxy/zentinel-agent-api-deprecation"
 binary_name = "zentinel-api-deprecation-agent"
 install_cmd = "zentinel bundle install api-deprecation"
@@ -22,7 +21,6 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/api-deprecation/"
-bundle_included = true
 bundle_group = "API security agents"
 language = "Rust"
 +++

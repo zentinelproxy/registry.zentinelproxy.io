@@ -1,3 +1,6 @@
+{#- An agent in the Zentinel bundle takes its version from data/bundle-versions.lock,
+    a byte-identical copy of zentinel's (see the Bundle drift workflow); only an
+    agent outside the bundle states its own `version`. -#}
 {% extends "base.html" %}
 {% import "macros.html" as m %}
 
@@ -12,6 +15,9 @@
 
 
 {% block jsonld_nodes %},
+{%- set lock = load_data(path="data/bundle-versions.lock", format="toml") -%}
+{%- set bundled = page.extra.name in lock.agents -%}
+{%- if bundled -%}{%- set version = lock.agents[page.extra.name] -%}{%- else -%}{%- set version = page.extra.version | default(value="") -%}{%- endif -%}
             {
                 "@type": "BreadcrumbList",
                 "@id": "{{ page.permalink | safe }}#breadcrumb",
@@ -30,7 +36,7 @@
                 {% if page.extra.repository %}"codeRepository": "https://github.com/{{ page.extra.repository }}",{% endif %}
                 {% if page.extra.language %}"programmingLanguage": {{ page.extra.language | json_encode | safe }},{% endif %}
                 {% if page.extra.license %}"license": {{ page.extra.license | json_encode | safe }},{% endif %}
-                {% if page.extra.version %}"version": {{ page.extra.version | json_encode | safe }},{% endif %}
+                {% if version %}"version": {{ version | json_encode | safe }},{% endif %}
                 "author": {
                     "@type": "Organization",
                     "name": {{ page.extra.author | json_encode | safe }}{% if page.extra.author_url %},
@@ -40,10 +46,13 @@
 {% endblock %}
 
 {% block content %}
+{%- set lock = load_data(path="data/bundle-versions.lock", format="toml") -%}
+{%- set bundled = page.extra.name in lock.agents -%}
+{%- if bundled -%}{%- set version = lock.agents[page.extra.name] -%}{%- else -%}{%- set version = page.extra.version | default(value="") -%}{%- endif -%}
 {%- set install = "" -%}
 {%- if page.extra.install_cmd -%}
     {%- set install = page.extra.install_cmd -%}
-{%- elif page.extra.bundle_included -%}
+{%- elif bundled -%}
     {%- set install = "zentinel bundle install " ~ page.extra.name -%}
 {%- endif -%}
 <div class="container">
@@ -57,7 +66,7 @@
     <article class="agent-detail">
         <header class="agent-hero">
             <div class="agent-hero__badges">
-                <span class="badge badge--version">v{{ page.extra.version }}</span>
+                <span class="badge badge--version">v{{ version }}</span>
                 {{ m::status_badge(status=page.extra.status) }}
                 {% if page.extra.protocol_version %}{{ m::protocol_badge(version=page.extra.protocol_version) }}{% endif %}
                 {% if page.extra.official %}
@@ -67,7 +76,7 @@
                 </span>
                 {% endif %}
                 <span class="badge">{{ m::category_label(category=page.extra.category) }}</span>
-                {% if page.extra.bundle_included %}
+                {% if bundled %}
                 <span class="badge">
                     <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8 12 3 3 8l9 5 9-5Z"/><path d="M3 8v8l9 5 9-5V8"/></svg>
                     In the bundle
@@ -88,7 +97,7 @@
                     </button>
                 </div>
                 <p class="install-box__hint">
-                    {% if page.extra.bundle_included %}Part of the {{ page.extra.bundle_group }} in the Zentinel bundle.{% endif %}
+                    {% if bundled %}Part of the {{ page.extra.bundle_group }} in the Zentinel bundle.{% endif %}
                     <a href="#installation">Full installation guide</a>
                 </p>
                 {% else %}
@@ -119,7 +128,7 @@
                 <section class="side-card" aria-labelledby="meta-heading">
                     <h2 class="side-card__title" id="meta-heading">Details</h2>
                     <dl class="meta-list">
-                        <div><dt>Version</dt><dd class="mono">{{ page.extra.version }}</dd></div>
+                        <div><dt>Version</dt><dd class="mono">{{ version }}</dd></div>
                         <div><dt>Status</dt><dd>{{ m::status_badge(status=page.extra.status) }}</dd></div>
                         {% if page.extra.protocol_version %}
                         <div><dt>Protocol</dt><dd class="mono">{{ page.extra.protocol_version }}</dd></div>
@@ -136,7 +145,7 @@
                             {{ page.extra.author }}
                             {% endif %}
                         </dd></div>
-                        {% if page.extra.bundle_included %}
+                        {% if bundled %}
                         <div><dt>Bundle</dt><dd>{{ page.extra.bundle_group }}</dd></div>
                         {% endif %}
                         {% if page.extra.binary_name %}
@@ -154,7 +163,7 @@
                         {% if page.extra.crate_name %}
                         <li><a href="https://crates.io/crates/{{ page.extra.crate_name }}" target="_blank" rel="noopener">crates.io<span class="sr-only"> (opens in a new tab)</span></a></li>
                         {% endif %}
-                        {% if page.extra.bundle_included %}
+                        {% if bundled %}
                         <li><a href="https://github.com/zentinelproxy/zentinel/releases" target="_blank" rel="noopener">Download bundle<span class="sr-only"> (opens in a new tab)</span></a></li>
                         {% endif %}
                     </ul>

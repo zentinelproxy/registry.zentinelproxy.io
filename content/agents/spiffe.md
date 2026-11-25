@@ -7,7 +7,6 @@ description = "SPIFFE/SPIRE workload identity authentication agent for zero-trus
 
 [extra]
 name = "spiffe"
-version = "0.3.0"
 repository = "zentinelproxy/zentinel-agent-spiffe"
 binary_name = "zentinel-spiffe-agent"
 install_cmd = "zentinel bundle install spiffe"
@@ -22,7 +21,6 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/spiffe/"
-bundle_included = true
 bundle_group = "Identity agents"
 language = "Rust"
 +++
@@ -61,7 +59,7 @@ The SPIFFE agent provides zero-trust workload identity authentication using SPIF
 ### Failure Handling
 - **Fail-Closed**: Reject requests when identity cannot be verified (default)
 - **Fail-Open**: Allow requests when SPIRE is unavailable
-- **Cache Mode**: Use cached trust bundles during SPIRE outages
+- **Cache Mode**: Accepted, currently the same as fail-closed
 
 ## Installation
 
@@ -114,16 +112,16 @@ export SPIFFE_VERBOSE="true"
 
 ### Zentinel Proxy Configuration
 
+The agent's settings are read only from the agent block's `config { }`, which the proxy sends on every connection; without one the agent runs with its defaults (mTLS not required, an empty allowlist that allows every SPIFFE ID). The lists under `allowlist` take one argument per entry, and a single argument arrives as a string, which the agent rejects. A configuration the agent rejects makes the proxy stop using it, and the filter's `failure-mode` applies.
+
+> **Note:** Zentinel does not yet tell agents which client certificate it verified, and does not set `X-Forwarded-Client-Cert` itself, so the agent never reads that header as identity ([#5](https://github.com/zentinelproxy/zentinel-agent-spiffe/issues/5)). Until it does, the agent sets no identity headers and, with `require-mtls #true`, denies every request with 401. `tls { trust-forwarded-client-cert #true }` is refused.
+
 ```kdl
 agents {
-    agent "spiffe" {
-        type "custom"
-        transport "unix_socket" {
-            path "/var/run/zentinel/spiffe.sock"
-        }
+    agent "spiffe" type="auth" {
+        unix-socket "/var/run/zentinel/spiffe.sock"
         events "request_headers"
         timeout-ms 100
-        failure-mode "closed"
 
         config {
             // SPIRE Workload API configuration
@@ -157,8 +155,7 @@ agents {
             // Failure handling
             failure {
                 spire-unavailable "fail_closed"  // fail_closed, fail_open, cache
-                validation-failure "reject"       // reject, log_and_allow
-                cache-ttl 3600
+                validation-failure "reject"      // reject, log_and_allow
             }
 
             // Headers to inject on successful auth
@@ -173,10 +170,16 @@ agents {
             // Audit logging
             audit {
                 log-success #true
-                log-failure #true
-                include-cert-info #true
             }
         }
+    }
+}
+
+filters {
+    filter "spiffe" {
+        type "agent"
+        agent "spiffe"
+        failure-mode "closed"
     }
 }
 
@@ -184,10 +187,12 @@ routes {
     route "api" {
         matches { path-prefix "/api" }
         upstream "backend"
-        agents "spiffe"
+        filters "spiffe"
     }
 }
 ```
+
+`spire.svid-rotation-margin`, `failure.cache-ttl`, `audit.log-failures` and `audit.include-spiffe-id` are accepted but not used.
 
 ### Command Line Options
 
@@ -204,8 +209,8 @@ routes {
 
 ```
 1. Client connects to Zentinel with mTLS
-2. Zentinel terminates TLS, forwards cert via X-Forwarded-Client-Cert header
-3. SPIFFE agent extracts certificate from header
+2. Zentinel terminates TLS and passes the agent the verified certificate (not yet supported, see #5)
+3. SPIFFE agent decodes the certificate
 4. Agent parses SPIFFE ID from certificate SAN URIs
 5. Agent validates certificate against trust bundles (if connected to SPIRE)
 6. Agent checks SPIFFE ID against allowlist
@@ -226,13 +231,24 @@ Examples:
 
 ## Allowlist Configuration
 
+The allowlist goes in the agent's `config { }` block. Each list takes one argument per entry; when all lists are empty, every SPIFFE ID is allowed.
+
 ### Exact Match
 
 Allow specific SPIFFE IDs:
 
 ```kdl
-allowlist {
-    exact "spiffe://example.org/frontend" "spiffe://example.org/backend"
+agents {
+    agent "spiffe" type="auth" {
+        unix-socket "/var/run/zentinel/spiffe.sock"
+        events "request_headers"
+
+        config {
+            allowlist {
+                exact "spiffe://example.org/frontend" "spiffe://example.org/backend"
+            }
+        }
+    }
 }
 ```
 
@@ -241,8 +257,17 @@ allowlist {
 Allow SPIFFE IDs starting with a pattern:
 
 ```kdl
-allowlist {
-    prefix "spiffe://example.org/services/" "spiffe://example.org/jobs/"
+agents {
+    agent "spiffe" type="auth" {
+        unix-socket "/var/run/zentinel/spiffe.sock"
+        events "request_headers"
+
+        config {
+            allowlist {
+                prefix "spiffe://example.org/services/" "spiffe://example.org/jobs/"
+            }
+        }
+    }
 }
 ```
 
@@ -251,8 +276,17 @@ allowlist {
 Allow all workloads from specific trust domains:
 
 ```kdl
-allowlist {
-    trust-domains "example.org" "staging.example.org"
+agents {
+    agent "spiffe" type="auth" {
+        unix-socket "/var/run/zentinel/spiffe.sock"
+        events "request_headers"
+
+        config {
+            allowlist {
+                trust-domains "example.org" "staging.example.org"
+            }
+        }
+    }
 }
 ```
 
@@ -261,43 +295,65 @@ allowlist {
 Flexible pattern matching:
 
 ```kdl
-allowlist {
-    patterns "spiffe://example\\.org/team-[a-z]+/.*" "spiffe://.*\\.example\\.org/services/orders.*"
+agents {
+    agent "spiffe" type="auth" {
+        unix-socket "/var/run/zentinel/spiffe.sock"
+        events "request_headers"
+
+        config {
+            allowlist {
+                patterns "spiffe://example\\.org/team-[a-z]+/.*" "spiffe://.*\\.example\\.org/services/orders.*"
+            }
+        }
+    }
 }
 ```
 
 ## Failure Modes
+
+These settings go in the `failure` table of the agent's `config { }` block.
 
 ### Fail-Closed (Default)
 
 Reject requests when identity cannot be verified:
 
 ```kdl
-failure {
-    spire-unavailable "fail_closed"
+agents {
+    agent "spiffe" type="auth" {
+        unix-socket "/var/run/zentinel/spiffe.sock"
+        events "request_headers"
+
+        config {
+            failure {
+                spire-unavailable "fail_closed"
+            }
+        }
+    }
 }
 ```
 
 ### Fail-Open
 
-Allow requests when SPIRE is unavailable (use with caution):
+Allow requests whose certificate fails validation (use with caution); `fail_open` turns any validation failure into an allow:
 
 ```kdl
-failure {
-    spire-unavailable "fail_open"
+agents {
+    agent "spiffe" type="auth" {
+        unix-socket "/var/run/zentinel/spiffe.sock"
+        events "request_headers"
+
+        config {
+            failure {
+                spire-unavailable "fail_open"
+            }
+        }
+    }
 }
 ```
 
 ### Cache Mode
 
-Use cached trust bundles during SPIRE outages:
-
-```kdl
-failure {
-    spire-unavailable "cache"
-    cache-ttl 3600  // Cache valid for 1 hour
-}
-```
+`spire-unavailable "cache"` is accepted but currently behaves like `fail_closed`; `cache-ttl` is not used.
 
 ## Headers Added
 

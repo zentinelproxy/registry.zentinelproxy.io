@@ -7,7 +7,6 @@ description = "A mock server agent that intercepts requests and returns configur
 
 [extra]
 name = "mock-server"
-version = "0.4.0"
 repository = "zentinelproxy/zentinel-agent-mock-server"
 binary_name = "zentinel-mock-server-agent"
 install_cmd = "zentinel bundle install mock-server"
@@ -22,7 +21,6 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/mock-server/"
-bundle_included = true
 bundle_group = "Utility agents"
 language = "Rust"
 +++

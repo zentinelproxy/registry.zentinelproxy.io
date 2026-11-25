@@ -7,7 +7,6 @@ description = "Execute custom Wasm modules for high-performance request/response
 
 [extra]
 name = "wasm"
-version = "0.3.0"
 repository = "zentinelproxy/zentinel-agent-wasm"
 binary_name = "zentinel-wasm-agent"
 install_cmd = "zentinel bundle install wasm"
@@ -22,7 +21,6 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/wasm/"
-bundle_included = true
 bundle_group = "Scripting agents"
 language = "Rust"
 +++
@@ -96,16 +94,30 @@ zentinel-wasm-agent --socket /var/run/zentinel/wasm.sock \
 ### Zentinel Configuration
 
 ```kdl
-agent "wasm" {
-    socket "/var/run/zentinel/wasm.sock"
-    timeout 50ms
-    events "request_headers" "response_headers"
+agents {
+    agent "wasm" type="custom" {
+        unix-socket "/var/run/zentinel/wasm.sock"
+        events "request_headers" "response_headers"
+        timeout-ms 50
+    }
 }
 
-route {
-    match { path-prefix "/" }
-    agents "wasm"
-    upstream "backend"
+filters {
+    filter "wasm" {
+        type "agent"
+        agent "wasm"
+        failure-mode "closed"
+    }
+}
+
+routes {
+    route "default" {
+        matches {
+            path-prefix "/"
+        }
+        upstream "backend"
+        filters "wasm"
+    }
 }
 ```
 
