@@ -22,6 +22,7 @@
 {% endblock %}
 
 {% block content %}
+{%- set lock = load_data(path="data/bundle-versions.lock", format="toml") -%}
 {%- set pages = section.pages | sort(attribute="extra.name") -%}
 <div class="container">
     <header class="page-header">
@@ -58,17 +59,19 @@
 
         <ul class="agents-grid" id="agentsGrid">
             {%- for page in pages %}
+            {%- set bundled = page.extra.name in lock.agents -%}
+            {%- if bundled -%}{%- set version = lock.agents[page.extra.name] -%}{%- else -%}{%- set version = page.extra.version | default(value="") -%}{%- endif %}
             <li class="agent-card" data-category="{{ page.extra.category }}" data-agent-name="{{ page.extra.name | lower }} {{ page.title | lower }}" data-agent-description="{{ page.extra.description | default(value='') | lower }}" data-agent-tags="{% if page.extra.tags %}{{ page.extra.tags | join(sep=' ') | lower }}{% endif %}">
                 <div class="agent-card__head">
                     <h3 class="agent-card__name"><a href="{{ page.permalink | safe }}">{{ page.title }}</a></h3>
-                    <span class="agent-card__version">v{{ page.extra.version }}</span>
+                    <span class="agent-card__version">v{{ version }}</span>
                 </div>
                 <p class="agent-card__desc">{{ page.extra.description | default(value="No description available.") }}</p>
                 <div class="agent-card__badges">
                     {{ m::status_badge(status=page.extra.status) }}
                     {% if page.extra.protocol_version %}{{ m::protocol_badge(version=page.extra.protocol_version) }}{% endif %}
                     <span class="badge">{{ m::category_label(category=page.extra.category) }}</span>
-                    {% if page.extra.bundle_included %}<span class="badge">In the bundle</span>{% endif %}
+                    {% if bundled %}<span class="badge">In the bundle</span>{% endif %}
                     {% if page.extra.language and page.extra.language != "Rust" %}<span class="badge">{{ page.extra.language }}</span>{% endif %}
                 </div>
             </li>

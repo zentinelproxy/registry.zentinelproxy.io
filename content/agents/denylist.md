@@ -3,16 +3,15 @@ title = "Denylist"
 weight = 200
 template = "agent.html"
 path = "denylist"
-description = "Block requests based on IP addresses, CIDR ranges, or custom patterns with real-time updates."
+description = "Block requests by client IP or CIDR range, path prefix or User-Agent, with an IP allowlist that overrides IP rules."
 
 [extra]
 name = "denylist"
-version = "0.3.0"
 repository = "zentinelproxy/zentinel-agent-denylist"
 binary_name = "zentinel-denylist-agent"
 install_cmd = "zentinel bundle install denylist"
 protocol_version = "v2"
-description = "Block requests based on IP addresses, CIDR ranges, or custom patterns with real-time updates."
+description = "Block requests by client IP or CIDR range, path prefix or User-Agent, with an IP allowlist that overrides IP rules."
 author = "Zentinel Core Team"
 license = "Apache-2.0"
 status = "stable"
@@ -22,7 +21,6 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/denylist/"
-bundle_included = true
 bundle_group = "Core agents"
 language = "Rust"
 +++
@@ -39,19 +37,16 @@ As of v0.2.0, the Denylist agent supports protocol v2 with:
 
 ## Overview
 
-The Denylist agent provides real-time request blocking based on IP addresses, CIDR ranges, user agents, or custom request attributes. Essential for blocking known malicious actors and implementing access control policies.
+The Denylist agent blocks requests based on the client IP address or CIDR range, the request path, or the User-Agent. Use it to shut out known-bad clients, paths or tools without writing a WAF rule.
 
 ## Features
 
-- **IP Blocking**: Block individual IPs or CIDR ranges
-- **User-Agent Blocking**: Block known bad bots, scrapers, and scanners
-- **Header Matching**: Block based on any request header value
-- **Path Blocking**: Block requests to specific paths or path patterns
-- **Query Parameter Blocking**: Block requests with specific query parameters
-- **Regex Support**: Use regular expressions for flexible pattern matching
-- **Hot Reload**: Update deny rules without restarting
-- **Metrics**: Track blocked requests per rule
-- **Audit Tags**: Add custom tags for logging and analytics
+- **IP Blocking**: Block individual IPs or CIDR ranges, IPv4 and IPv6
+- **Allowlist**: Allowed IPs and ranges take precedence over IP blocks, for default-deny setups
+- **User-Agent Blocking**: Block known bad bots, scrapers, and scanners by User-Agent substring
+- **Path Blocking**: Block requests by path prefix
+- **Proxy-side configuration**: Set the lists in the agent's `config { }` block
+- **Metrics**: Count requests processed and blocked
 
 ## Installation
 
@@ -89,423 +84,145 @@ services:
     image: ghcr.io/zentinelproxy/zentinel-agent-denylist:latest
     volumes:
       - /var/run/zentinel:/var/run/zentinel
-      - ./denylist.txt:/etc/zentinel/denylist.txt:ro
-    environment:
-      - SOCKET_PATH=/var/run/zentinel/denylist.sock
+    command:
+      - --socket=/var/run/zentinel/denylist.sock
+      - --block-paths=/admin,/.env
 ```
 
 ## Configuration
 
-Add the agent to your Zentinel configuration:
+The agent reads no config file. Its rules come from command-line flags and, in Zentinel 26.10_8 and later, from the agent's `config { }` block in the proxy configuration. Attach the agent to routes through an agent filter:
 
 ```kdl
-agent "denylist" {
-    socket "/var/run/zentinel/denylist.sock"
-    timeout 50ms
-    fail-open #false
+agents {
+    agent "denylist" type="custom" {
+        unix-socket "/var/run/zentinel/denylist.sock"
+        events "request_headers"
+        timeout-ms 50
 
-    config {
-        file "/etc/zentinel/denylist.txt"
-        reload-interval 60s
+        config {
+            block-ips "192.0.2.10" "198.51.100.0/24"
+            block-paths "/admin" "/.env" "/.git"
+            block-user-agents "sqlmap" "nikto"
+        }
+    }
+}
+
+filters {
+    filter "denylist" {
+        type "agent"
+        agent "denylist"
+        failure-mode "closed"
+    }
+}
+
+routes {
+    route "default" {
+        matches { path-prefix "/" }
+        upstream "backend"
+        filters "denylist"
     }
 }
 ```
 
+With `failure-mode "closed"` the filter rejects requests while the agent is unreachable; `"open"` forwards them unchecked.
+
 ### Configuration Options
 
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `file` | string | - | Path to denylist file |
-| `reload-interval` | duration | `60s` | How often to check for file changes |
-| `block-response-code` | integer | `403` | HTTP status code for blocked requests |
-| `block-message` | string | `"Access denied"` | Response body for blocked requests |
+| Option | Type | Description |
+|--------|------|-------------|
+| `block-ips` | list of strings | IP addresses or CIDR ranges to block |
+| `allow-ips` | list of strings | IP addresses or CIDR ranges never blocked by an IP rule; they take precedence over `block-ips` |
+| `block-paths` | list of strings | Path prefixes to block (case-sensitive prefix match on the request URI, query string included) |
+| `block-user-agents` | list of strings | Substrings to block in the `User-Agent` header (case-insensitive) |
+
+A list the block sets replaces the flag of the same name; a list it leaves out keeps the flag's value. An unknown key, an invalid IP or CIDR entry, or an empty path or User-Agent entry rejects the whole block, and the agent keeps its current lists. A list with one entry may be written as a single string.
 
 ### Command Line Options
 
-| Option | Env Var | Description | Default |
-|--------|---------|-------------|---------|
-| `--socket` | `AGENT_SOCKET` | Unix socket path | `/tmp/zentinel-denylist.sock` |
-| `--grpc-address` | `GRPC_ADDRESS` | gRPC listen address (e.g., `0.0.0.0:50051`) | - |
-| `--file` | `DENYLIST_FILE` | Path to denylist file | (required) |
-| `--reload-interval` | `RELOAD_INTERVAL` | Check interval for file changes | `60s` |
-| `--block-code` | `BLOCK_CODE` | HTTP status for blocked requests | `403` |
-| `--block-message` | `BLOCK_MESSAGE` | Response body message | `Access denied` |
-| `--verbose`, `-v` | `VERBOSE` | Enable debug logging | `false` |
+| Option | Description | Default |
+|--------|-------------|---------|
+| `--socket`, `-s` | Unix socket path | `/tmp/zentinel-denylist.sock` |
+| `--grpc-address` | gRPC listen address (e.g., `0.0.0.0:50051`), used instead of the socket | - |
+| `--block-ips` | Comma-separated IPs or CIDR ranges to block (invalid entries are skipped with a warning) | - |
+| `--allow-ips` | Comma-separated IPs or CIDR ranges that IP rules never block | - |
+| `--block-paths` | Comma-separated path prefixes to block | - |
+| `--block-user-agents` | Comma-separated User-Agent substrings to block | - |
+| `--verbose`, `-v` | Enable debug logging | `false` |
 
-## Denylist File Format
+## How Requests Are Checked
 
-The denylist file supports multiple rule types. Each rule is on its own line, with comments starting with `#`.
+For each request the agent checks, in order, and stops at the first match:
 
-### IP Addresses and CIDR Ranges
+1. **Client IP.** Plain addresses (`192.0.2.10`, `2001:db8::1`) and CIDR ranges (`192.0.2.0/24`, `2001:db8::/32`). An `allow-ips` match wins over any `block-ips` match. `0.0.0.0/0` covers IPv4 only; add `::/0` for IPv6.
+2. **Path.** The request URI starts with a `block-paths` entry. Entries are compared as given, without normalization or patterns.
+3. **User-Agent.** The first `User-Agent` value contains a `block-user-agents` entry, ignoring case.
 
-```text
-# Single IP addresses
-192.168.1.100
-10.0.0.50
-
-# CIDR ranges
-172.16.0.0/16
-10.0.0.0/8
-
-# IPv6
-2001:db8::1
-2001:db8::/32
-```
-
-### User-Agent Blocking
-
-Block requests based on User-Agent header patterns:
-
-```text
-# Block specific user agents (exact match)
-ua:sqlmap
-ua:nikto
-ua:nessus
-
-# Block user agent patterns (regex)
-ua:/(?i)bot|crawler|spider/
-ua:/(?i)python-requests|curl|wget/
-ua:/(?i)masscan|nmap|zgrab/
-```
-
-### Header Blocking
-
-Block requests based on any header value:
-
-```text
-# Block specific header values (exact match)
-header:X-Forwarded-For:192.168.1.100
-header:X-API-Key:revoked-key-12345
-
-# Block header patterns (regex)
-header:Referer:/(?i)spam-domain\.com/
-header:X-Custom:/malicious-pattern/
-
-# Block if header is present (any value)
-header:X-Debug-Mode:*
-```
-
-### Path Blocking
-
-Block requests to specific paths:
-
-```text
-# Exact path match
-path:/admin
-path:/.env
-path:/.git/config
-
-# Path prefix
-path:/api/internal/*
-path:/debug/*
-
-# Path patterns (regex)
-path:/(?i)phpmyadmin/
-path:/\.php$
-path:/wp-(admin|login)/
-```
-
-### Query Parameter Blocking
-
-Block requests with specific query parameters:
-
-```text
-# Block if parameter exists with any value
-query:debug
-query:admin_override
-
-# Block specific parameter values
-query:token:revoked-token-123
-query:api_key:blocked-key
-
-# Block parameter patterns (regex)
-query:callback:/^javascript:/
-query:redirect:/(?i)evil\.com/
-```
-
-### Combined Rules with Tags
-
-Add audit tags for tracking and analytics:
-
-```text
-# Rules with custom tags
-192.168.1.100 [tag:known-attacker]
-ua:sqlmap [tag:scanner,tag:sqli-tool]
-path:/admin [tag:admin-access]
-header:X-Suspicious:* [tag:suspicious-header,tag:investigate]
-```
-
-### Rule Syntax Summary
-
-| Type | Syntax | Example |
-|------|--------|---------|
-| IP | `<ip>` or `<cidr>` | `192.168.1.100`, `10.0.0.0/8` |
-| User-Agent | `ua:<pattern>` | `ua:sqlmap`, `ua:/bot/` |
-| Header | `header:<name>:<value>` | `header:X-Key:bad-key` |
-| Path | `path:<pattern>` | `path:/admin`, `path:/\.env/` |
-| Query | `query:<param>[:<value>]` | `query:debug`, `query:token:abc` |
-| Regex | `/<pattern>/` | `/(?i)pattern/` |
-| Tags | `[tag:<name>]` | `[tag:blocked]` |
+`allow-ips` exempts an address from IP rules only; path and User-Agent rules still apply to it. Rules are not reloaded from a file: change the `config { }` block (the proxy sends it again on every connection) or restart the agent with new flags.
 
 ## Response
 
-When a request is blocked:
+A blocked request gets `403 Forbidden` with a plain-text body naming the rule, for example:
 
 ```http
 HTTP/1.1 403 Forbidden
-Content-Type: application/json
-X-Blocked-By: denylist
-X-Blocked-Rule: ip
-X-Blocked-Pattern: 192.168.1.100
 
-{"error": "access_denied", "reason": "ip_blocked"}
+IP 192.0.2.10 is blocked
 ```
 
-### Response Headers
-
-| Header | Description |
-|--------|-------------|
-| `X-Blocked-By` | Always `denylist` |
-| `X-Blocked-Rule` | Rule type: `ip`, `ua`, `header`, `path`, `query` |
-| `X-Blocked-Pattern` | The pattern that matched |
-
-### Block Reasons by Rule Type
-
-| Rule Type | Reason |
-|-----------|--------|
-| IP/CIDR | `ip_blocked` |
-| User-Agent | `user_agent_blocked` |
-| Header | `header_blocked` |
-| Path | `path_blocked` |
-| Query | `query_blocked` |
+The reason is also attached as `deny_reason` routing metadata. The agent reports `denylist_requests_total` and `denylist_requests_blocked_total` through the protocol's metrics.
 
 ## Test Payloads
 
-### Test IP Blocking
+Start the agent with a few rules:
 
 ```bash
-# Add an IP to denylist
-echo "127.0.0.1" >> /etc/zentinel/denylist.txt
-
-# Test (should be blocked)
-curl -i http://localhost:8080/api/test
+zentinel-denylist-agent --socket /var/run/zentinel/denylist.sock \
+  --block-ips "127.0.0.2" \
+  --block-paths "/.env" \
+  --block-user-agents "sqlmap"
 ```
-
-### Test User-Agent Blocking
 
 ```bash
-# Add user agent rule
-echo "ua:curl" >> /etc/zentinel/denylist.txt
-
-# Test (should be blocked)
-curl -i http://localhost:8080/api/test
-```
-
-Response:
-```http
-HTTP/1.1 403 Forbidden
-X-Blocked-By: denylist
-X-Blocked-Rule: ua
-X-Blocked-Pattern: curl
-
-{"error": "access_denied", "reason": "user_agent_blocked"}
-```
-
-### Test Path Blocking
-
-```bash
-# Add path rule
-echo "path:/.env" >> /etc/zentinel/denylist.txt
-
-# Test (should be blocked)
+# Path rule (should be blocked)
 curl -i http://localhost:8080/.env
-```
 
-Response:
-```http
-HTTP/1.1 403 Forbidden
-X-Blocked-By: denylist
-X-Blocked-Rule: path
-X-Blocked-Pattern: /.env
-
-{"error": "access_denied", "reason": "path_blocked"}
+# User-Agent rule (should be blocked)
+curl -i -A "sqlmap/1.7" http://localhost:8080/api/test
 ```
 
 ## Examples
 
-### Basic IP Denylist
+### Default Deny
+
+Block every address and allow only known ranges:
 
 ```kdl
-agent "denylist" {
-    socket "/var/run/zentinel/denylist.sock"
+agents {
+    agent "denylist" type="custom" {
+        unix-socket "/var/run/zentinel/denylist.sock"
+        events "request_headers"
 
-    config {
-        file "/etc/zentinel/blocked-ips.txt"
-        block-response-code 403
+        config {
+            block-ips "0.0.0.0/0" "::/0"
+            allow-ips "203.0.113.10" "198.51.100.0/24"
+        }
     }
 }
 ```
 
-**blocked-ips.txt:**
-```text
-# Known malicious IPs
-192.168.1.100
-10.0.0.50
-
-# Entire subnet
-172.16.0.0/16
-```
-
-### Block Security Scanners
-
-Block known vulnerability scanners and penetration testing tools:
-
-**scanners.txt:**
-```text
-# Security scanners
-ua:sqlmap [tag:scanner]
-ua:nikto [tag:scanner]
-ua:nessus [tag:scanner]
-ua:nmap [tag:scanner]
-ua:masscan [tag:scanner]
-ua:zgrab [tag:scanner]
-ua:gobuster [tag:scanner]
-ua:dirbuster [tag:scanner]
-
-# Generic scanner patterns
-ua:/(?i)scanner|exploit|attack/ [tag:scanner]
-```
-
-### Block Bad Bots and Scrapers
-
-**bad-bots.txt:**
-```text
-# Known bad bots
-ua:/(?i)ahrefsbot|semrushbot|dotbot/ [tag:seo-bot]
-ua:/(?i)mj12bot|blexbot/ [tag:seo-bot]
-
-# Generic bot patterns
-ua:/(?i)bot|crawler|spider/ [tag:bot]
-
-# Headless browsers (often used for scraping)
-ua:/(?i)headless|phantomjs|selenium/ [tag:scraper]
-
-# Empty user agent
-ua: [tag:no-ua]
-```
-
-### Protect Sensitive Paths
-
-**sensitive-paths.txt:**
-```text
-# Configuration files
-path:/.env [tag:config-exposure]
-path:/.git/* [tag:config-exposure]
-path:/config.php [tag:config-exposure]
-path:/wp-config.php [tag:config-exposure]
-
-# Admin and debug paths
-path:/admin [tag:admin-access]
-path:/debug [tag:debug-access]
-path:/actuator/* [tag:actuator-exposure]
-
-# Backup files
-path:/\.bak$/ [tag:backup-file]
-path:/\.backup$/ [tag:backup-file]
-path:/\.old$/ [tag:backup-file]
-
-# PHP and ASP files (if not using those)
-path:/\.php$/ [tag:unexpected-extension]
-path:/\.asp$/ [tag:unexpected-extension]
-```
-
-### Block Suspicious Query Parameters
-
-**query-blocks.txt:**
-```text
-# Debug/admin parameters
-query:debug [tag:debug-param]
-query:admin [tag:admin-param]
-query:test [tag:test-param]
-
-# Known attack patterns
-query:callback:/^javascript:/ [tag:xss-attempt]
-query:redirect:/(?i)(https?:)?\/\// [tag:open-redirect]
-query:url:/(?i)(https?:)?\/\// [tag:ssrf-attempt]
-
-# SQL injection indicators
-query:id:/' OR / [tag:sqli-attempt]
-query:id:/UNION SELECT/ [tag:sqli-attempt]
-```
-
-### Block Revoked API Keys
-
-**revoked-keys.txt:**
-```text
-# Revoked API keys
-header:X-API-Key:key_abc123_revoked [tag:revoked-key]
-header:X-API-Key:key_def456_compromised [tag:revoked-key]
-header:Authorization:Bearer tok_expired_xyz [tag:expired-token]
-
-# Block specific origins
-header:Origin:/(?i)malicious-site\.com/ [tag:blocked-origin]
-```
-
-### Comprehensive Security Denylist
-
-Combine multiple rule types for comprehensive protection:
-
-**security-denylist.txt:**
-```text
-# =====================
-# IP Blocks
-# =====================
-# Known threat IPs (update regularly)
-192.168.100.0/24 [tag:threat-intel]
-
-# =====================
-# Scanner Detection
-# =====================
-ua:sqlmap [tag:scanner,tag:high-risk]
-ua:nikto [tag:scanner,tag:high-risk]
-ua:/(?i)nmap|masscan|zgrab/ [tag:scanner]
-
-# =====================
-# Bot Management
-# =====================
-ua:/(?i)bot|crawler|spider/ [tag:bot]
-ua: [tag:no-user-agent]
-
-# =====================
-# Path Protection
-# =====================
-path:/.env [tag:sensitive-file]
-path:/.git/* [tag:sensitive-file]
-path:/admin [tag:admin-path]
-path:/\.php$/ [tag:blocked-extension]
-
-# =====================
-# Query Protection
-# =====================
-query:debug [tag:debug-param]
-query:callback:/^javascript:/ [tag:xss]
-
-# =====================
-# Header Checks
-# =====================
-header:X-Debug:* [tag:debug-header]
-```
-
-### With Custom Response
+### Block Security Scanners and Sensitive Paths
 
 ```kdl
-agent "denylist" {
-    socket "/var/run/zentinel/denylist.sock"
+agents {
+    agent "denylist" type="custom" {
+        unix-socket "/var/run/zentinel/denylist.sock"
+        events "request_headers"
 
-    config {
-        file "/etc/zentinel/denylist.txt"
-        block-response-code 451
-        block-message "Access restricted in your region"
+        config {
+            block-user-agents "sqlmap" "nikto" "nessus" "masscan" "zgrab" "gobuster"
+            block-paths "/.env" "/.git" "/wp-config.php" "/actuator"
+        }
     }
 }
 ```

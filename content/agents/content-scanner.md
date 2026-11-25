@@ -7,7 +7,6 @@ description = "Malware scanning agent using ClamAV daemon for file upload protec
 
 [extra]
 name = "content-scanner"
-version = "0.4.0"
 repository = "zentinelproxy/zentinel-agent-content-scanner"
 binary_name = "zentinel-content-scanner-agent"
 install_cmd = "zentinel bundle install content-scanner"
@@ -22,7 +21,6 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/content-scanner/"
-bundle_included = true
 bundle_group = "Security agents"
 language = "Rust"
 +++
@@ -212,14 +210,31 @@ The agent supports flexible content-type patterns:
 Add the agent to your Zentinel route:
 
 ```kdl
-route "/api/upload" {
-    agents "content-scanner" {
-        socket "/tmp/content-scanner.sock"
+agents {
+    agent "content-scanner" type="custom" {
+        unix-socket "/tmp/content-scanner.sock"
+        events "request_headers" "request_body"
         timeout-ms 35000
-        fail-mode "open"
-        phases "request_body"
+        max-request-body-bytes 52428800
     }
-    upstream "upload-service"
+}
+
+filters {
+    filter "content-scanner" {
+        type "agent"
+        agent "content-scanner"
+        failure-mode "open"
+    }
+}
+
+routes {
+    route "uploads" {
+        matches {
+            path-prefix "/api/upload"
+        }
+        upstream "upload-service"
+        filters "content-scanner"
+    }
 }
 ```
 

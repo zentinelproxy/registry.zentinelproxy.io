@@ -3,16 +3,15 @@ title = "Rate Limiter"
 weight = 10
 template = "agent.html"
 path = "ratelimit"
-description = "Token bucket rate limiting with configurable windows and limits per route, IP, or custom keys."
+description = "Deprecated: rate limiting is built into Zentinel. This card is the migration guide from the old agent."
 
 [extra]
 name = "ratelimit"
 version = "0.3.0"
 repository = "zentinelproxy/zentinel-agent-ratelimit"
 binary_name = "zentinel-ratelimit-agent"
-install_cmd = "zentinel bundle install ratelimit"
 protocol_version = "v2"
-description = "Token bucket rate limiting with configurable windows and limits per route, IP, or custom keys."
+description = "Deprecated: rate limiting is built into Zentinel. This card is the migration guide from the old agent."
 author = "Zentinel Core Team"
 license = "Apache-2.0"
 status = "deprecated"
@@ -22,7 +21,6 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/ratelimit/"
-bundle_included = true
 bundle_group = "Core agents"
 language = "Rust"
 +++
@@ -43,43 +41,67 @@ Zentinel now includes comprehensive rate limiting natively. Here's how to migrat
 
 ### Before (Agent)
 
-```kdl
-agent "ratelimit" {
-    socket "/var/run/zentinel/ratelimit.sock"
-    timeout 100ms
+This is the old agent configuration, shown for reference; its `config { }` keys are those of the agent, not of Zentinel's built-in rate limiting.
 
-    config {
-        default-limit 100
-        window-seconds 60
-        burst-size 20
-        key-type "ip"
+```fragment,kdl
+agents {
+    agent "ratelimit" type="rate_limit" {
+        unix-socket "/var/run/zentinel/ratelimit.sock"
+        events "request_headers"
+        timeout-ms 100
+
+        config {
+            default { key "client_ip"; requests-per-second 100; burst 200 }
+        }
     }
 }
 
-route {
-    match { path-prefix "/api/" }
-    agents "ratelimit"
-    upstream "backend"
+filters {
+    filter "ratelimit" {
+        type "agent"
+        agent "ratelimit"
+    }
+}
+
+routes {
+    route "api" {
+        matches { path-prefix "/api/" }
+        upstream "backend"
+        filters "ratelimit"
+    }
 }
 ```
 
 ### After (Built-in)
 
 ```kdl
-rate-limit "api-limit" {
-    limit 100
-    window 60s
-    burst 20
-    key client-ip
-    action reject
+filters {
+    filter "api-limit" {
+        type "rate-limit"
+        max-rps 100
+        burst 200
+        key "client-ip"
+        on-limit "reject"
+    }
 }
 
-route {
-    match { path-prefix "/api/" }
-    rate-limit "api-limit"
-    upstream "backend"
+routes {
+    route "api" {
+        matches { path-prefix "/api/" }
+        upstream "backend"
+        filters "api-limit"
+    }
 }
 ```
+
+| Agent setting | Built-in `rate-limit` filter |
+|---------------|------------------------------|
+| `requests-per-second` | `max-rps` |
+| `burst` | `burst` |
+| `key "client_ip"` | `key "client-ip"` |
+| `key "path"` | `key "path"` |
+| header key (`X-API-Key`) | `key "header:X-API-Key"` |
+| `status-code` | `status-code` |
 
 ## Built-in Rate Limiting Features
 
@@ -92,8 +114,8 @@ Zentinel's native rate limiting offers more capabilities than this agent:
 | Per-route limits | Yes | Yes |
 | Distributed (Redis) | No | Yes |
 | Distributed (Memcached) | No | Yes |
-| Challenge action | No | Yes |
 | Delay action | No | Yes |
+| Log-only action | No | Yes |
 | Scope-aware (namespace/service) | No | Yes |
 | Lock-free local limiting | No | Yes |
 
@@ -102,49 +124,56 @@ Zentinel's native rate limiting offers more capabilities than this agent:
 The built-in rate limiter supports distributed backends for multi-instance deployments:
 
 ```kdl
-rate-limit "global-api-limit" {
-    limit 10000
-    window 60s
-    key api-key
-    action reject
+filters {
+    filter "global-api-limit" {
+        type "rate-limit"
+        max-rps 10000
+        key "header:X-API-Key"
+        on-limit "reject"
 
-    backend redis {
-        url "redis://localhost:6379"
-        key-prefix "zentinel:ratelimit:"
+        backend "redis"
+        redis-url "redis://localhost:6379"
+        redis-prefix "zentinel:ratelimit:"
+        redis-fallback-local #true
     }
 }
 ```
 
 ### Multiple Actions
 
-Built-in rate limiting supports multiple actions beyond simple rejection:
+Built-in rate limiting supports actions beyond simple rejection (`on-limit` is `reject`, `delay` or `log-only`):
 
 ```kdl
-rate-limit "login-limit" {
-    limit 5
-    window 60s
-    key client-ip
-    action challenge  // Issue CAPTCHA challenge instead of blocking
-}
+filters {
+    filter "login-limit" {
+        type "rate-limit"
+        max-rps 5
+        key "client-ip"
+        on-limit "log-only"  // Log the request instead of blocking it
+    }
 
-rate-limit "api-throttle" {
-    limit 100
-    window 1s
-    key client-ip
-    action delay 100ms  // Slow down instead of rejecting
+    filter "api-throttle" {
+        type "rate-limit"
+        max-rps 100
+        key "client-ip"
+        on-limit "delay"     // Slow down instead of rejecting
+        max-delay-ms 100
+    }
 }
 ```
 
 ### Scope-Aware Limits
 
-Apply rate limits per namespace or service:
+A `rate-limit` filter defined inside a namespace counts separately from filters of the same name in other namespaces:
 
 ```kdl
 namespace "tenant-a" {
-    rate-limit "tenant-limit" {
-        limit 1000
-        window 60s
-        key client-ip
+    filters {
+        filter "tenant-limit" {
+            type "rate-limit"
+            max-rps 1000
+            key "client-ip"
+        }
     }
 }
 ```
@@ -180,8 +209,7 @@ The Rate Limiter agent provides flexible traffic control using the token bucket 
 ### Features
 
 - **Token Bucket Algorithm**: Industry-standard rate limiting with burst support
-- **Multiple Key Types**: Limit by IP, route, header value, or custom extractors
-- **Sliding Window**: Accurate rate limiting with sliding window counters
+- **Multiple Key Types**: Limit by client IP, path, method, header value, a global key, or a composite of these
 - **Graceful Handling**: Configurable behavior for limit exceeded scenarios
 
 ### Installation
@@ -216,66 +244,98 @@ docker pull ghcr.io/zentinelproxy/zentinel-agent-ratelimit:latest
 
 | Option | Env Var | Default | Description |
 |--------|---------|---------|-------------|
-| `--socket` | `RATELIMIT_AGENT_SOCKET` | `/var/run/zentinel/ratelimit.sock` | UDS socket path |
-| `--grpc-address` | `RATELIMIT_AGENT_GRPC_ADDRESS` | - | gRPC listen address (e.g., `0.0.0.0:50051`) |
-| `--log-level` | `RUST_LOG` | `info` | Log level (trace, debug, info, warn, error) |
-| `--json-logs` | - | `false` | Output logs in JSON format |
+| `--socket`, `-s` | `RATELIMIT_AGENT_SOCKET` | `/tmp/ratelimit-agent.sock` | UDS socket path |
+| `--grpc-address` | `RATELIMIT_AGENT_GRPC_ADDRESS` | - | gRPC listen address (e.g., `0.0.0.0:50051`), used instead of the socket |
+| `--config`, `-c` | `RATELIMIT_AGENT_CONFIG` | - | YAML rules file |
+| `--default-rps` | `RATELIMIT_AGENT_DEFAULT_RPS` | `100` | Requests per second of the default rule (without `--config`) |
+| `--default-burst` | `RATELIMIT_AGENT_DEFAULT_BURST` | `200` | Burst of the default rule |
+| `--dry-run` | `RATELIMIT_AGENT_DRY_RUN` | `false` | Log instead of blocking |
+| `--cleanup-interval` | `RATELIMIT_AGENT_CLEANUP_INTERVAL` | `60` | Seconds between sweeps of idle limiters |
+| `--log-level`, `-l` | `RATELIMIT_AGENT_LOG_LEVEL` | `info` | Log level (`RUST_LOG` takes precedence) |
 
 ### Configuration
 
-Add the agent to your Zentinel configuration:
+Add the agent to your Zentinel configuration and attach it to routes through an agent filter:
 
 ```kdl
-agent "ratelimit" {
-    socket "/var/run/zentinel/ratelimit.sock"
-    timeout 100ms
-    fail-open #false
+agents {
+    agent "ratelimit" type="rate_limit" {
+        unix-socket "/var/run/zentinel/ratelimit.sock"
+        events "request_headers"
+        timeout-ms 100
 
-    config {
-        default-limit 100
-        window-seconds 60
-        burst-size 20
-        key-type "ip"
+        config {
+            default { key "client_ip"; requests-per-second 100; burst 200 }
+        }
+    }
+}
+
+filters {
+    filter "ratelimit" {
+        type "agent"
+        agent "ratelimit"
+        failure-mode "closed"
     }
 }
 ```
 
 #### gRPC Transport (v2)
 
-For higher throughput, use gRPC transport:
+For higher throughput, use gRPC transport (start the agent with `--grpc-address`):
 
 ```kdl
-agent "ratelimit" {
-    grpc "localhost:50051"
-    timeout 100ms
-    fail-open #false
-    protocol "v2"
+agents {
+    agent "ratelimit" type="rate_limit" {
+        grpc "http://localhost:50051"
+        events "request_headers"
+        timeout-ms 100
 
-    config {
-        default-limit 100
-        window-seconds 60
-        burst-size 20
-        key-type "ip"
+        config {
+            default { key "client_ip"; requests-per-second 100; burst 200 }
+        }
     }
 }
 ```
 
 #### Configuration Options
 
+The `config { }` block overlays the settings the agent was started with; a key it leaves out keeps its value, and an unknown key is rejected.
+
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `default-limit` | integer | `100` | Maximum requests per window |
-| `window-seconds` | integer | `60` | Time window in seconds |
-| `burst-size` | integer | `20` | Additional burst capacity |
-| `key-type` | string | `"ip"` | Rate limit key: `ip`, `route`, `header` |
-| `header-name` | string | - | Header to use when `key-type` is `header` |
+| `default` | block | from `--default-rps` / `--default-burst` | The rule used when no other rule matches |
+| `rules` | block | none | Named rules, each `key`, `requests-per-second`, `burst`, and optional `conditions`, `status-code`, `message` |
+| `dry-run` | bool | `#false` | Log instead of blocking |
+
+A rule's `key` is `client_ip`, `path`, `method` or `global` (header and composite keys are described in the agent's README); `conditions` holds `path-prefix`, `path`, `method` or `header`:
+
+```kdl
+agents {
+    agent "ratelimit" type="rate_limit" {
+        unix-socket "/var/run/zentinel/ratelimit.sock"
+        events "request_headers"
+
+        config {
+            rules {
+                uploads {
+                    key "client_ip"
+                    requests-per-second 10
+                    burst 10
+                    conditions { path-prefix "/api/v1/upload"; method "POST" }
+                }
+            }
+        }
+    }
+}
+```
 
 ### Response Headers
 
-When enabled, the agent adds standard rate limit headers:
+A request the agent blocks gets a 429 response (or the rule's `status-code`) with these headers:
 
 | Header | Description |
 |--------|-------------|
-| `X-RateLimit-Limit` | Maximum requests allowed |
-| `X-RateLimit-Remaining` | Requests remaining in window |
-| `X-RateLimit-Reset` | Unix timestamp when the window resets |
+| `X-RateLimit-Limit` | The rule's requests per second |
+| `X-RateLimit-Remaining` | Always `0` |
+| `X-RateLimit-Reset` | Unix timestamp one second ahead |
+| `Retry-After` | `1` |

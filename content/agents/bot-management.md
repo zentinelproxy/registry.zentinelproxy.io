@@ -7,7 +7,6 @@ description = "Comprehensive bot detection with multi-signal analysis, known bot
 
 [extra]
 name = "bot-management"
-version = "0.4.0"
 repository = "zentinelproxy/zentinel-agent-bot-management"
 binary_name = "zentinel-bot-management-agent"
 install_cmd = "zentinel bundle install bot-management"
@@ -22,7 +21,6 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/bot-management/"
-bundle_included = true
 bundle_group = "Security agents"
 language = "Rust"
 +++
@@ -93,16 +91,30 @@ zentinel-agent-bot-management \
 ### Zentinel Configuration
 
 ```kdl
-agent "bot-management" {
-    socket "/var/run/zentinel/bot-management.sock"
-    timeout 50ms
-    events "request_headers"
+agents {
+    agent "bot-management" type="custom" {
+        unix-socket "/var/run/zentinel/bot-management.sock"
+        events "request_headers"
+        timeout-ms 50
+    }
 }
 
-route {
-    match { path-prefix "/" }
-    agents "bot-management"
-    upstream "backend"
+filters {
+    filter "bot-management" {
+        type "agent"
+        agent "bot-management"
+        failure-mode "closed"
+    }
+}
+
+routes {
+    route "default" {
+        matches {
+            path-prefix "/"
+        }
+        upstream "backend"
+        filters "bot-management"
+    }
 }
 ```
 

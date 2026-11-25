@@ -7,7 +7,6 @@ description = "IoT protocol security for MQTT: topic-based ACLs, client authenti
 
 [extra]
 name = "mqtt-gateway"
-version = "0.4.0"
 repository = "zentinelproxy/zentinel-agent-mqtt-gateway"
 binary_name = "zentinel-mqtt-gateway-agent"
 install_cmd = "zentinel bundle install mqtt-gateway"
@@ -22,7 +21,6 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/mqtt-gateway/"
-bundle_included = true
 bundle_group = "Protocol agents"
 language = "Rust"
 +++
@@ -358,31 +356,44 @@ zentinel-mqtt-agent \
 Enable WebSocket support and attach the MQTT Gateway agent:
 
 ```kdl
-agent "mqtt-gateway" {
-    socket "/tmp/zentinel-mqtt.sock"
-    timeout 100ms
-    events "websocket_frame"
-    failure-mode closed
+agents {
+    agent "mqtt-gateway" type="custom" {
+        unix-socket "/tmp/zentinel-mqtt.sock"
+        events "websocket_frame"
+        timeout-ms 100
 
-    config {
-        auth {
-            enabled #true
-            allow-anonymous #false
-        }
-        acl {
-            enabled #true
-            default-action "deny"
+        config {
+            auth {
+                enabled #true
+                allow-anonymous #false
+            }
+            acl {
+                enabled #true
+                default-action "deny"
+            }
         }
     }
 }
 
-route {
-    match { path-prefix "/mqtt" }
-    websocket enabled {
-        max-frame-size 65536
+filters {
+    filter "mqtt-gateway" {
+        type "agent"
+        agent "mqtt-gateway"
+        failure-mode "closed"
     }
-    agents "mqtt-gateway"
-    upstream "mqtt-broker"
+}
+
+routes {
+    route "mqtt" {
+        matches {
+            path-prefix "/mqtt"
+        }
+        websocket #true
+        websocket-inspection #true
+        websocket-max-frame-size 65536
+        upstream "mqtt-broker"
+        filters "mqtt-gateway"
+    }
 }
 ```
 

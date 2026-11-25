@@ -7,7 +7,6 @@ description = "Advanced request and response transformation with URL rewriting, 
 
 [extra]
 name = "transform"
-version = "0.4.0"
 repository = "zentinelproxy/zentinel-agent-transform"
 binary_name = "zentinel-transform-agent"
 install_cmd = "zentinel bundle install transform"
@@ -22,427 +21,145 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/transform/"
-bundle_included = true
 bundle_group = "Utility agents"
 language = "Rust"
 +++
 
-## Protocol v2 Features
-
-As of v0.2.0, the Transform agent supports protocol v2 with:
-
-- **Capability negotiation**: Reports supported features during handshake
-- **Health reporting**: Exposes health status for monitoring
-- **Metrics export**: Counter metrics for requests processed/transformed
-- **gRPC transport**: High-performance gRPC transport via `--grpc-address`
-- **Lifecycle hooks**: Graceful shutdown and drain handling
-
 ## Overview
 
-A configuration-driven transformation agent for Zentinel that provides advanced request and response modifications. Supports URL rewriting with regex capture groups, header manipulation with variable interpolation, and comprehensive JSON body transformations.
+The Transform agent sets and removes request and response headers from a YAML or JSON file of rules. On each request it takes the first enabled rule (highest `priority` first) whose matchers all pass, sets and removes request headers, and remembers the rule so the same rule's response section can set and remove response headers. A rule that fails to apply lets the request through unchanged; if the agent is unreachable, the filter's `failure-mode` decides.
 
-## Features
-
-- **URL Rewriting**: Regex-based path rewriting with named capture groups (`${resource}`, `${id}`)
-- **Header Manipulation**: Add, set, or remove headers with variable interpolation
-- **JSON Body Transforms**: Set, delete, rename, wrap, merge, copy, and move operations
-- **Variable Interpolation**: Access request data, captures, and body fields in transforms
-- **Conditional Matching**: Match on path patterns, HTTP methods, headers, and JSON body content
-- **Priority-Based Rules**: First-match evaluation with configurable rule priorities
-- **Debug Headers**: Optional `X-Transform-Rule` and `X-Transform-Time` response headers
+What works today, checked end to end against Zentinel: request and response header `set` / `add` / `remove`, all matchers except `body`, interpolation, and the debug headers. URL rewriting, body transformation, method and status overrides and response-only rules do **not** work yet; see [Limitations](#limitations).
 
 ## Installation
 
 ### Using Bundle (Recommended)
 
-The easiest way to install this agent is via the Zentinel bundle command:
-
 ```bash
 zentinel bundle install transform
 ```
 
-The bundle command downloads the correct binary for your platform and installs it to `~/.local/bin`, with its configuration in `~/.config/zentinel/agents/`. Run as root, or with a writable `/usr/local/bin` and `/etc`, it installs system-wide instead.
+Release binaries for `linux-x86_64`, `linux-aarch64` and `darwin-aarch64` are on the [releases page](https://github.com/zentinelproxy/zentinel-agent-transform/releases).
 
 ### From Source
 
-`zentinel-agent-transform` is not published on crates.io, so `cargo install
-zentinel-agent-transform` does not work. Install from the repository instead:
+The crate is not on crates.io. Install from the repository:
 
 ```bash
 cargo install --git https://github.com/zentinelproxy/zentinel-agent-transform
 ```
-
 
 ## Configuration
 
 ### Command Line
 
 ```bash
-zentinel-agent-transform \
-    --socket /var/run/zentinel/transform.sock \
-    --grpc-address 0.0.0.0:50051 \
-    --config /etc/zentinel/transform.yaml
+zentinel-transform-agent --config transform.yaml --validate
+zentinel-transform-agent --config transform.yaml --socket /tmp/zentinel-transform.sock
 ```
 
-### CLI Options
+| Option | Env var | Default | Meaning |
+|--------|---------|---------|---------|
+| `--config`, `-c` | | none (no rules) | Rules file; `.yaml`/`.yml` is read as YAML, anything else as JSON |
+| `--socket`, `-s` | `TRANSFORM_SOCKET` | `/tmp/zentinel-transform.sock` | Unix socket to serve agent protocol v2 on |
+| `--grpc-address` | `TRANSFORM_GRPC_ADDRESS` | unset | Serve gRPC on this address instead of the Unix socket |
+| `--validate` | | | Parse the file, compile the patterns and exit |
+| `--example-config` | | | Print an example file and exit |
+| `--log-level` | | `info` | Log level (`RUST_LOG` takes precedence) |
+| `--json-logs` | | `false` | JSON log output |
 
-| Option | Env Var | Description | Default |
-|--------|---------|-------------|---------|
-| `--socket` | `AGENT_SOCKET` | Unix socket path | `/tmp/zentinel-transform.sock` |
-| `--grpc-address` | `TRANSFORM_GRPC_ADDRESS` | gRPC listen address | `0.0.0.0:50051` |
-| `--config` | `TRANSFORM_CONFIG` | Configuration file path | (required) |
+The file is read once at startup. Zentinel 26.10_8 and later send the agent block's `config { }` on every connection; this agent acknowledges it without applying it, so use the file.
 
 ### Zentinel Configuration
 
 ```kdl
-agent "transform" {
-    socket "/var/run/zentinel/transform.sock"
-    timeout 50ms
-    events "request_headers" "request_body" "response_headers" "response_body"
+agents {
+    agent "transform" type="custom" {
+        unix-socket "/tmp/zentinel-transform.sock"
+        events "request_headers" "response_headers"
+        timeout-ms 100
+    }
 }
 
-route {
-    match { path-prefix "/api/v1" }
-    agents "transform"
-    upstream "backend"
+filters {
+    filter "transform" {
+        type "agent"
+        agent "transform"
+        failure-mode "closed"
+    }
+}
+
+routes {
+    route "api" {
+        matches {
+            path-prefix "/api/"
+        }
+        upstream "backend"
+        filters "transform"
+    }
 }
 ```
 
-### Agent Configuration (YAML)
+### Rules File
 
 ```yaml
 version: "1"
 settings:
-  max_body_size: 10485760   # 10MB
   debug_headers: false
-  timeout_ms: 100
 
 rules:
-  - name: "api-v1-to-v2-migration"
-    enabled: true
+  - name: api-headers
     priority: 100
     match:
       path:
-        pattern: "^/api/v1/(?P<resource>\\w+)/(?P<id>\\d+)$"
+        pattern: "^/api/(?P<resource>[^/]+)"
         type: regex
-      methods: [GET, POST, PUT, DELETE]
-    request:
-      url:
-        rewrite: "/api/v2/${resource}/${id}"
-        preserve_query: true
-      headers:
-        add:
-          - { name: "X-API-Version", value: "2" }
-          - { name: "X-Migrated-From", value: "v1" }
-    response:
-      headers:
-        add:
-          - { name: "Deprecation", value: "true" }
-          - { name: "Sunset", value: "2026-06-01" }
-```
-
-## Rule Structure
-
-### Match Conditions
-
-Rules are evaluated in priority order (highest first). A rule matches when all specified conditions are true:
-
-| Condition | Description |
-|-----------|-------------|
-| `path.pattern` | Path matching (exact, glob, or regex) |
-| `path.type` | Pattern type: `exact`, `glob`, `regex` |
-| `methods` | List of allowed HTTP methods |
-| `headers` | Header conditions (equals, contains, present, absent) |
-| `body.json` | JSON path conditions for request body |
-| `response.status_codes` | Response status codes to match |
-| `response.content_types` | Response Content-Type patterns |
-
-### Path Matching Examples
-
-```yaml
-# Exact match
-path:
-  pattern: "/api/health"
-  type: exact
-
-# Glob pattern
-path:
-  pattern: "/api/*/users/*"
-  type: glob
-
-# Regex with named captures
-path:
-  pattern: "^/api/v(?P<version>\\d+)/(?P<resource>\\w+)$"
-  type: regex
-```
-
-### Header Conditions
-
-```yaml
-headers:
-  - name: "Content-Type"
-    contains: "json"
-  - name: "Authorization"
-    present: true
-  - name: "X-Debug"
-    absent: true
-  - name: "X-API-Key"
-    equals: "secret123"
-```
-
-### Body Matching (JSON)
-
-```yaml
-body:
-  json:
-    - path: "$.type"
-      equals: "user"
-    - path: "$.auth_token"
-      exists: true
-    - path: "$.message"
-      contains: "error"
-```
-
-## Transformations
-
-### URL Rewriting
-
-```yaml
-request:
-  url:
-    rewrite: "/api/v2/${resource}/${id}"
-    preserve_query: true
-    add_query:
-      version: "2"
-      source: "${request.client_ip}"
-    remove_query:
-      - debug
-      - trace
-```
-
-### Header Manipulation
-
-```yaml
-request:
-  headers:
-    add:                    # Add if not present
-      - { name: "X-Request-ID", value: "${correlation_id}" }
-    set:                    # Always set (overwrite)
-      - { name: "X-Forwarded-For", value: "${request.client_ip}" }
-    remove:
-      - "X-Internal-Token"
-      - "X-Debug"
-
-response:
-  headers:
-    add:
-      - { name: "X-Response-Time", value: "${now}" }
-    remove:
-      - "Server"
-      - "X-Powered-By"
-```
-
-### JSON Body Transforms
-
-```yaml
-request:
-  body:
-    json:
-      operations:
-        # Set a value at a path
-        - set:
-            path: "$.metadata.version"
-            value: "2.0"
-
-        # Delete fields
-        - delete:
-            - "$.internal_id"
-            - "$.debug_info"
-
-        # Rename a field
-        - rename:
-            from: "$.old_field"
-            to: "$.new_field"
-
-        # Wrap the entire body
-        - wrap:
-            path: "$"
-            key: "data"
-
-        # Merge additional fields
-        - merge:
-            path: "$"
-            with:
-              api_version: "2"
-              processed_at: "${now}"
-
-        # Copy a value
-        - copy:
-            from: "$.user.id"
-            to: "$.metadata.user_id"
-
-        # Move a value
-        - move:
-            from: "$.legacy.field"
-            to: "$.modern.field"
-```
-
-## Variable Interpolation
-
-Variables can be used in header values, URL rewrites, and JSON transforms:
-
-| Variable | Description |
-|----------|-------------|
-| `${request.path}` | Request path |
-| `${request.method}` | HTTP method |
-| `${request.query}` | Query string |
-| `${request.client_ip}` | Client IP address |
-| `${request.header.X-Custom}` | Request header value |
-| `${response.status}` | Response status code |
-| `${response.header.Content-Type}` | Response header value |
-| `${correlation_id}` | Request correlation ID |
-| `${now}` | Current timestamp (ISO 8601) |
-| `${resource}` | Named regex capture group |
-| `${1}`, `${2}` | Numbered regex capture groups |
-| `${body.user.name}` | Request body JSON path |
-| `${response_body.data.id}` | Response body JSON path |
-
-## Common Use Cases
-
-### API Version Migration
-
-```yaml
-rules:
-  - name: "v1-to-v2-migration"
-    match:
-      path:
-        pattern: "^/api/v1/(.*)$"
-        type: regex
-    request:
-      url:
-        rewrite: "/api/v2/${1}"
-    response:
-      headers:
-        add:
-          - { name: "Deprecation", value: "true" }
-```
-
-### Add Correlation Headers
-
-```yaml
-rules:
-  - name: "correlation-headers"
-    match:
-      path:
-        pattern: "^/api/.*$"
-        type: regex
+      methods: [GET, POST]
     request:
       headers:
-        add:
-          - { name: "X-Correlation-ID", value: "${correlation_id}" }
-          - { name: "X-Request-Start", value: "${now}" }
-```
-
-### Remove Sensitive Response Headers
-
-```yaml
-rules:
-  - name: "sanitize-response"
-    match:
-      path:
-        pattern: "*"
-        type: glob
-    response:
-      headers:
+        set:
+          - name: X-Resource
+            value: "${resource}"
+          - name: X-Client-IP
+            value: "${request.client_ip}"
         remove:
-          - "Server"
-          - "X-Powered-By"
-          - "X-AspNet-Version"
-```
-
-### Wrap API Responses
-
-```yaml
-rules:
-  - name: "wrap-response"
-    match:
-      path:
-        pattern: "^/api/.*$"
-        type: regex
-      response:
-        content_types: ["application/json"]
+          - X-Debug
     response:
-      body:
-        json:
-          operations:
-            - wrap:
-                path: "$"
-                key: "data"
-            - merge:
-                path: "$"
-                with:
-                  success: true
-                  timestamp: "${now}"
+      headers:
+        set:
+          - name: X-Content-Type-Options
+            value: nosniff
+        remove:
+          - Server
+          - X-Powered-By
 ```
 
-### Normalize Backend Responses
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `name` | required | Rule name, used in logs and `X-Transform-Rule` |
+| `enabled` | `true` | Skip the rule when `false` |
+| `priority` | `50` | Higher is tried first; the first matching rule wins |
+| `match.path` | any | `pattern` plus `type`: `regex` (default; numbered and named captures), `exact` or `glob` (Rust `glob` syntax, `*` also matches `/`) |
+| `match.methods` | any | List of methods |
+| `match.headers` | any | List of `name` plus one of `equals`, `contains`, `matches` (regex), `present: true`, `absent: true` |
+| `match.query` | any | List of `name` plus `equals`, `contains` or `present: true` |
+| `request.headers` | none | `set` / `add` (both overwrite) as lists of `name`/`value`, `remove` as a list of names |
+| `response.headers` | none | The same, applied to the response |
+| `settings.debug_headers` | `false` | Add `X-Transform-Rule` and `X-Transform-Time` to the response |
+| `settings.max_body_size` | `10485760` | Body size the agent advertises to the proxy |
+| `settings.timeout_ms` | `100` | Processing time the agent advertises to the proxy |
 
-```yaml
-rules:
-  - name: "normalize-user-response"
-    match:
-      path:
-        pattern: "^/api/users/.*$"
-        type: regex
-    response:
-      body:
-        json:
-          operations:
-            - rename:
-                from: "$.firstName"
-                to: "$.first_name"
-            - rename:
-                from: "$.lastName"
-                to: "$.last_name"
-            - delete:
-                - "$.internal_id"
-                - "$.password_hash"
-```
+### Interpolation
 
-## Debug Mode
+Header values are interpolated: `${1}` or `${name}` for path captures, `${request.method}`, `${request.path}`, `${request.query}`, `${request.client_ip}`, `${request.header.<name>}`, `${request.query_param.<name>}`, `${response.status}`, `${response.header.<name>}`, `${correlation_id}` and `${now}` (RFC 3339). An unknown variable becomes an empty string.
 
-Enable debug headers to see which rules are applied:
+## Limitations
 
-```yaml
-settings:
-  debug_headers: true
-```
+These keys parse and pass `--validate`, but have no effect on the request:
 
-Response headers added:
-- `X-Transform-Rule`: Name of the applied rule
-- `X-Transform-Time`: Processing time in milliseconds
+- `request.url` (`rewrite`, `add_query`, `remove_query`): the path is not rewritten. The agent sends the rewritten URL upstream in an `X-Original-Path` request header and the proxy routes the original path.
+- `request.body` and `response.body` (`json` operations, `convert`, `clear`, `replace`): the new body is computed and discarded. `match.body` is only evaluated in that discarded body phase.
+- `request.method`, `response.status`, `response.template`.
+- A rule with only a `response` section never fires: the response phase runs only for requests where a rule with a `request` section matched.
 
-## Performance
-
-- **Latency**: <2ms typical transform time
-- **Memory**: ~20MB base + rule complexity
-- **Throughput**: >100k requests/second
-
-## Related Agents
-
-| Agent | Integration |
-|-------|-------------|
-| **Auth** | Transform after authentication for user context |
-| **WAF** | Transform before WAF for normalization |
-| **Bot Management** | Add bot headers before transformation |
-
-## Comparison with Alternatives
-
-| Feature | Transform Agent | Nginx Lua | Envoy Lua |
-|---------|----------------|-----------|-----------|
-| Config-driven | Yes | No (code) | No (code) |
-| Hot reload | Yes | Partial | No |
-| JSON transforms | Full | Manual | Manual |
-| Variable interpolation | Built-in | Manual | Manual |
-| Regex captures | Named + numbered | Manual | Manual |
-| Debug headers | Built-in | Manual | Manual |
+Full reference: [README](https://github.com/zentinelproxy/zentinel-agent-transform#readme).

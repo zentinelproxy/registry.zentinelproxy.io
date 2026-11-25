@@ -7,7 +7,6 @@ description = "Structured audit logging agent with PII redaction, multiple forma
 
 [extra]
 name = "audit-logger"
-version = "0.4.0"
 repository = "zentinelproxy/zentinel-agent-audit-logger"
 binary_name = "zentinel-audit-logger-agent"
 install_cmd = "zentinel bundle install audit-logger"
@@ -22,7 +21,6 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/audit-logger/"
-bundle_included = true
 bundle_group = "Utility agents"
 language = "Rust"
 +++

@@ -7,7 +7,6 @@ description = "Write custom request/response processing logic in JavaScript usin
 
 [extra]
 name = "js"
-version = "0.3.0"
 repository = "zentinelproxy/zentinel-agent-js"
 binary_name = "zentinel-js-agent"
 install_cmd = "zentinel bundle install js"
@@ -22,7 +21,6 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/js/"
-bundle_included = true
 bundle_group = "Scripting agents"
 language = "Rust"
 +++
@@ -95,16 +93,30 @@ zentinel-js-agent --socket /var/run/zentinel/js.sock \
 ### Zentinel Configuration
 
 ```kdl
-agent "js" {
-    socket "/var/run/zentinel/js.sock"
-    timeout 100ms
-    events "request_headers" "response_headers"
+agents {
+    agent "js" type="custom" {
+        unix-socket "/var/run/zentinel/js.sock"
+        events "request_headers" "response_headers"
+        timeout-ms 100
+    }
 }
 
-route {
-    match { path-prefix "/" }
-    agents "js"
-    upstream "backend"
+filters {
+    filter "js" {
+        type "agent"
+        agent "js"
+        failure-mode "closed"
+    }
+}
+
+routes {
+    route "default" {
+        matches {
+            path-prefix "/"
+        }
+        upstream "backend"
+        filters "js"
+    }
 }
 ```
 

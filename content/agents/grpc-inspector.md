@@ -7,7 +7,6 @@ description = "Comprehensive security controls for gRPC services: method authori
 
 [extra]
 name = "grpc-inspector"
-version = "0.4.0"
 repository = "zentinelproxy/zentinel-agent-grpc-inspector"
 binary_name = "zentinel-grpc-inspector-agent"
 install_cmd = "zentinel bundle install grpc-inspector"
@@ -22,7 +21,6 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/grpc-inspector/"
-bundle_included = true
 bundle_group = "API security agents"
 language = "Rust"
 +++

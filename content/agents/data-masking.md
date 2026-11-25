@@ -21,7 +21,6 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/data-masking/"
-bundle_included = false
 bundle_group = "Security agents"
 language = "Rust"
 +++

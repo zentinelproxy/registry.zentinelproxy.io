@@ -7,7 +7,6 @@ description = "On-the-fly JPEG/PNG to WebP/AVIF conversion with content negotiat
 
 [extra]
 name = "image-optimization"
-version = "0.2.0"
 repository = "zentinelproxy/zentinel-agent-image-optimization"
 binary_name = "zentinel-image-optimization-agent"
 install_cmd = "zentinel bundle install image-optimization"
@@ -22,7 +21,6 @@ min_zentinel_version = "26.01.0"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/image-optimization/"
-bundle_included = true
 bundle_group = "Utility agents"
 language = "Rust"
 +++
