@@ -432,13 +432,15 @@ agents {
 
 ```
 1. User visits protected resource without session
-2. Agent redirects to IdP with SAML AuthnRequest
+2. Agent redirects to IdP with SAML AuthnRequest and sets a signed request cookie
 3. User authenticates at IdP
 4. IdP posts SAML Response to ACS endpoint
-5. Agent validates assertion, creates session
+5. Agent checks the response answers a request in that browser's cookie, validates the assertion, creates session
 6. User redirected to original URL with session cookie
 7. Subsequent requests validated via session
 ```
+
+From 0.3.2, a SAML response is accepted only from the browser that started the login: the agent binds each AuthnRequest to a signed cookie (`<session-cookie-name>_request`, 10 minutes, `HttpOnly`, and `SameSite=None; Secure` with `cookie-secure`, because the IdP's response is a cross-site POST). Nothing is stored per redirect, so unauthenticated requests cannot push out real users' pending logins. The signing key lives in memory, so a login in progress when the agent restarts has to be retried.
 
 ### IdP Setup Examples
 
