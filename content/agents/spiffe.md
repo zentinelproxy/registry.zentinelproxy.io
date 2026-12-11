@@ -17,7 +17,7 @@ license = "Apache-2.0"
 status = "stable"
 category = "identity"
 tags = ["security", "auth", "zero-trust", "spiffe", "mtls", "identity"]
-min_zentinel_version = "26.01.0"
+min_zentinel_version = "26.12_15"
 official = true
 author_url = "https://github.com/zentinelproxy"
 homepage = "https://zentinelproxy.io/agents/spiffe/"
@@ -114,7 +114,24 @@ export SPIFFE_VERBOSE="true"
 
 The agent's settings are read only from the agent block's `config { }`, which the proxy sends on every connection; without one the agent runs with its defaults (mTLS not required, an empty allowlist that allows every SPIFFE ID). The lists under `allowlist` take one argument per entry, and a single argument arrives as a string, which the agent rejects. A configuration the agent rejects makes the proxy stop using it, and the filter's `failure-mode` applies.
 
-> **Note:** Zentinel does not yet tell agents which client certificate it verified, and does not set `X-Forwarded-Client-Cert` itself, so the agent never reads that header as identity ([#5](https://github.com/zentinelproxy/zentinel-agent-spiffe/issues/5)). Until it does, the agent sets no identity headers and, with `require-mtls #true`, denies every request with 401. `tls { trust-forwarded-client-cert #true }` is refused.
+> **Note:** From 0.5.0 the agent takes the client's identity only from the certificate chain Zentinel verified on a listener with `client-auth`, which Zentinel 26.12_15 and later pass to agents. It never reads a request header such as `X-Forwarded-Client-Cert` as a certificate, because the client sets it ([#5](https://github.com/zentinelproxy/zentinel-agent-spiffe/issues/5)). On a listener without `client-auth`, requests carry no identity and, with `require-mtls #true`, get 401. `tls { trust-forwarded-client-cert #true }` is refused.
+
+The listener verifies the client against the SPIRE trust bundle:
+
+```kdl
+listeners {
+    listener "mtls" {
+        address "0.0.0.0:8443"
+        protocol "https"
+        tls {
+            cert-file "/etc/zentinel/certs/server.crt"
+            key-file "/etc/zentinel/certs/server.key"
+            ca-file "/etc/zentinel/spire/bundle.pem"
+            client-auth #true
+        }
+    }
+}
+```
 
 ```kdl
 agents {
@@ -134,7 +151,6 @@ agents {
             // TLS settings
             tls {
                 require-mtls #true
-                client-cert-header "X-Forwarded-Client-Cert"
             }
 
             // SPIFFE ID allowlist
@@ -209,8 +225,8 @@ routes {
 
 ```
 1. Client connects to Zentinel with mTLS
-2. Zentinel terminates TLS and passes the agent the verified certificate (not yet supported, see #5)
-3. SPIFFE agent decodes the certificate
+2. Zentinel verifies the client certificate in the TLS handshake (listener with client-auth)
+3. Zentinel passes the agent the verified chain in the request metadata (client_cert_chain)
 4. Agent parses SPIFFE ID from certificate SAN URIs
 5. Agent validates certificate against trust bundles (if connected to SPIRE)
 6. Agent checks SPIFFE ID against allowlist
