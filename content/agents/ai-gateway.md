@@ -45,7 +45,7 @@ Zentinel's [built-in inference support](https://docs.zentinelproxy.io/examples/i
 | Model-based and fallback routing | Yes | — |
 | **Prompt injection detection** | — | Yes |
 | **Jailbreak detection** | — | Yes |
-| **PII detection in the request** (log or block) | — | Yes |
+| **PII detection in the request** (log, redact or block) | — | Yes |
 | **Request schema validation** | — | Yes |
 | **Model allowlist, `max_tokens` limit** | — | Yes |
 | **Per-IP request and estimated-token limits** | — | Yes |
@@ -56,19 +56,23 @@ Zentinel's [built-in inference support](https://docs.zentinelproxy.io/examples/i
 
 On the last request body chunk the agent runs, in this order: schema validation, model allowlist, `max_tokens` limit, rate limit, prompt injection, jailbreak, PII.
 
-- **Provider detection** by path only: `/openai/deployments/` is Azure OpenAI; `/v1/chat/completions`, `/v1/completions` and `/v1/embeddings` are OpenAI; `/v1/messages` and `/v1/complete` are Anthropic. Anything else is parsed as OpenAI, then Anthropic, and passes if neither fits.
+- **Provider detection** by path only: `/openai/deployments/` is Azure OpenAI; `/v1/chat/completions`, `/v1/completions`, `/v1/responses` and `/v1/embeddings` are OpenAI; `/v1/messages` and `/v1/complete` are Anthropic. Anything else is parsed as OpenAI, then Anthropic, and is refused with 400 if neither fits, unless `--fail-open` is set.
 - **Schema validation** (off by default): OpenAI chat completions, OpenAI legacy completions and Anthropic messages.
-- **Model allowlist**: matching is by substring in either direction, so `gpt-4` also allows `gpt-4o`.
+- **Model allowlist**: a model is allowed when its name contains a listed name, so `gpt-4` also allows `gpt-4o`. A name that is only part of a listed name (`gpt` for `gpt-4o`) is refused.
 - **`max_tokens` limit**: requests without the field pass.
 - **Rate limits**: requests and estimated tokens per minute per client IP, in a 60-second window held in memory per agent process.
 
 The model allowlist, the token limit and the rate limits block even with block mode off.
 
+### Bodies the agent cannot read
+
+From 0.4.0, a body the agent cannot read as an AI request is refused with 400 unless `--fail-open` is set: a file upload to `/v1/files`, a JSON body of another API, or token ids as input. Earlier versions let it through unchecked. If a route also carries such bodies, narrow it to the AI endpoints. `--fail-open` lets every unreadable body through without any check, including an AI request the agent cannot read but the upstream can.
+
 ## Detection
 
 - **Prompt injection**: phrases such as "ignore previous instructions", "you are now a", "system prompt:", `[INST]`, `<<SYS>>`, and requests to reveal the system prompt.
 - **Jailbreak**: DAN and variants, "developer mode" and similar, "bypass your restrictions", "hypothetically speaking". The `STAN` and `DUDE` patterns have no word boundaries, so ordinary words such as "understand" or "standard" match them; expect false positives until that is fixed.
-- **PII**: email, US SSN (`123-45-6789`), US phone numbers, 16-digit card numbers (no Luhn check), and IPv4 addresses outside `127.`, `10.`, `192.168.` and `0.` (172.16/12 is reported). The action is `log` (default) or `block`; `redact` is accepted but not implemented and behaves like `log`.
+- **PII**: email, US SSN (`123-45-6789`), US phone numbers, 16-digit card numbers (no Luhn check), and IPv4 addresses outside `127.`, `10.`, `192.168.` and `0.` (172.16/12 is reported). The action is `log` (default), `block` or `redact`, which masks the PII in the request body before it is forwarded. Use `redact` with `request-body-mode "buffer"` (the default) or `"inspect-first"`; responses are not redacted.
 - **Token estimate**: about four characters per token, over the messages and system prompt. Cost estimates use a fixed per-model price table and are rough.
 
 ## Installation
@@ -95,13 +99,13 @@ Every option is a flag with an environment variable.
 | `--prompt-injection` | `PROMPT_INJECTION` | `true` | Prompt injection detection |
 | `--jailbreak-detection` | `JAILBREAK_DETECTION` | `true` | Jailbreak detection |
 | `--pii-detection` | `PII_DETECTION` | `true` | PII detection |
-| `--pii-action` | `PII_ACTION` | `log` | `block` or `log` (`redact` behaves like `log`) |
+| `--pii-action` | `PII_ACTION` | `log` | `block`, `redact` or `log` |
 | `--schema-validation` | `SCHEMA_VALIDATION` | `false` | Validate the body against the provider's request schema |
 | `--allowed-models` | `ALLOWED_MODELS` | empty (all) | Comma-separated model allowlist |
 | `--max-tokens` | `MAX_TOKENS` | `0` (no limit) | Block requests whose `max_tokens` exceeds this |
 | `--add-cost-headers` | `ADD_COST_HEADERS` | `true` | Add `X-AI-Gateway-Cost-Estimated` |
 | `--block-mode` | `BLOCK_MODE` | `true` | `false` logs and tags only |
-| `--fail-open` | `FAIL_OPEN` | `false` | Allow a body that is not valid UTF-8 instead of answering 400 |
+| `--fail-open` | `FAIL_OPEN` | `false` | Allow a body that is not valid UTF-8, or that the agent cannot read as an AI request, instead of answering 400 |
 | `--rate-limit-requests` | `RATE_LIMIT_REQUESTS` | `0` (off) | Requests per minute per client IP |
 | `--rate-limit-tokens` | `RATE_LIMIT_TOKENS` | `0` (off) | Estimated tokens per minute per client IP |
 | `--verbose`, `-v` | `VERBOSE` | `false` | Debug logging |
