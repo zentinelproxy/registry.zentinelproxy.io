@@ -118,7 +118,7 @@ The same settings can come from a `config { }` block on the proxy's agent defini
 
 ## CRS conformance
 
-zentinel-modsec runs the OWASP CRS regression suite on every push: 4,979 of 5,184 runnable cases pass with zentinel-modsec 0.13.1. The corpus runs in detection-only mode at paranoia level 4, so it measures whether rules **match**, not whether requests are **blocked**. Blocking with stock CRS is tested in the agent against a real CRS checkout: attacks are blocked at every paranoia level, and ordinary traffic, crawlers and XML posts are not.
+zentinel-modsec runs the OWASP CRS regression suite on every push: 5,063 of 5,184 runnable cases pass with zentinel-modsec 0.20.0. The corpus runs in detection-only mode at paranoia level 4, so it measures whether rules **match**, not whether requests are **blocked**. Blocking with stock CRS is tested in the agent against a real CRS checkout: attacks are blocked at every paranoia level, and ordinary traffic, crawlers and XML posts are not.
 
 ## How it works
 
