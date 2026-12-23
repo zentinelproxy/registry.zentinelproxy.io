@@ -1,8 +1,8 @@
 <p align="center">
   <a href="https://zentinelproxy.io">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/zentinelproxy/design/main/marks/lockup/zentinel-lockup-dark.svg">
-      <img alt="Zentinel" src="https://raw.githubusercontent.com/zentinelproxy/design/main/marks/lockup/zentinel-lockup-light.svg" height="52">
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/zentinelproxy/design/main/marks/readme/registry.zentinelproxy.io-dark.webp">
+      <img alt="Zentinel agent registry: One page for every agent." src="https://raw.githubusercontent.com/zentinelproxy/design/main/marks/readme/registry.zentinelproxy.io-light.webp">
     </picture>
   </a>
 </p>
@@ -22,6 +22,10 @@ search field and a category filter; each agent has its own page at
 `https://registry.zentinelproxy.io/<name>/`, which is the agent's reference
 (the docs site has no per-agent pages). The machine-readable counterpart is
 [api.zentinelproxy.io](https://github.com/zentinelproxy/api.zentinelproxy.io).
+
+<p align="center">
+  <a href="https://registry.zentinelproxy.io"><img alt="The agent registry: search, category filter and one card per agent." src=".github/assets/registry.webp" width="760"></a>
+</p>
 
 ## Adding an agent page
 
