@@ -93,15 +93,19 @@ drift workflow fails until it matches); never edit the copy.
 ## Development
 
 ```bash
+mise install        # zola 0.23.6, pinned in mise.toml
 zola serve          # http://127.0.0.1:1111
 zola build          # into public/
 ```
 
-There is no `mise.toml` here; use the same zola as the other sites (0.19).
-`config.toml` uses zola 0.22's class-based highlighting, which 0.19 ignores, so
-code on agent pages builds without highlighting until the sites move to 0.22
-([zentinelproxy.io#51](https://github.com/zentinelproxy/zentinelproxy.io/issues/51));
-`sass/_syntax.scss` already styles the 0.22 output.
+The templates need Zola 0.23 (Tera 2); older releases cannot read them.
+Cloudflare Pages does not read `mise.toml`: its build command, set in the
+Cloudflare dashboard, names the Zola version too, so change both together.
+
+Code colours: `zentinel-syntax.json` groups the grammar scopes, and
+`sass/_syntax.scss` gives each group its colour. Page content is not run
+through the template engine (`skip_content_templating` in `config.toml`), so
+`{{placeholders}}` in examples need no escaping.
 
 `static/_headers` sets the security headers and the Content Security Policy
 (`script-src 'self' 'unsafe-inline'`); third-party scripts do not load.
@@ -119,7 +123,7 @@ this site yet. The registry's own styles are `sass/style.scss` and
 
 Cloudflare Pages builds and serves the site from this repository: every merge
 to `main` deploys to registry.zentinelproxy.io, and pull requests get a preview
-deployment. There are no GitHub Actions workflows.
+deployment. GitHub Actions only check: design drift and bundle drift.
 
 ## Related
 
