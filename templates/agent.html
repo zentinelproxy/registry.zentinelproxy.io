@@ -2,7 +2,6 @@
     a byte-identical copy of zentinel's (see the Bundle drift workflow); only an
     agent outside the bundle states its own `version`. -#}
 {% extends "base.html" %}
-{% import "macros.html" as m %}
 
 {% block title %}{{ page.title }} - Zentinel Agent Registry{% endblock %}
 {% block description %}{{ page.extra.description }}{% endblock %}
@@ -67,15 +66,15 @@
         <header class="agent-hero">
             <div class="agent-hero__badges">
                 <span class="badge badge--version">v{{ version }}</span>
-                {{ m::status_badge(status=page.extra.status) }}
-                {% if page.extra.protocol_version %}{{ m::protocol_badge(version=page.extra.protocol_version) }}{% endif %}
+                {{ <status_badge status={page.extra.status} /> }}
+                {% if page.extra.protocol_version %}{{ <protocol_badge version={page.extra.protocol_version} /> }}{% endif %}
                 {% if page.extra.official %}
                 <span class="badge badge--accent">
                     <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>
                     Official
                 </span>
                 {% endif %}
-                <span class="badge">{{ m::category_label(category=page.extra.category) }}</span>
+                <span class="badge">{{ <category_label category={page.extra.category} /> }}</span>
                 {% if bundled %}
                 <span class="badge">
                     <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8 12 3 3 8l9 5 9-5Z"/><path d="M3 8v8l9 5 9-5V8"/></svg>
@@ -129,7 +128,7 @@
                     <h2 class="side-card__title" id="meta-heading">Details</h2>
                     <dl class="meta-list">
                         <div><dt>Version</dt><dd class="mono">{{ version }}</dd></div>
-                        <div><dt>Status</dt><dd>{{ m::status_badge(status=page.extra.status) }}</dd></div>
+                        <div><dt>Status</dt><dd>{{ <status_badge status={page.extra.status} /> }}</dd></div>
                         {% if page.extra.protocol_version %}
                         <div><dt>Protocol</dt><dd class="mono">{{ page.extra.protocol_version }}</dd></div>
                         {% endif %}

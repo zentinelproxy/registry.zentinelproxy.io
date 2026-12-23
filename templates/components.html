@@ -1,6 +1,6 @@
 {#- Status badge: text plus an icon, coloured by the status token. The shape
     differs per state too, so colour is never the only signal. -#}
-{% macro status_badge(status) %}
+{% component status_badge(status) %}
 {%- if status == "stable" -%}
 <span class="badge badge--status badge--success"><svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Stable</span>
 {%- elif status == "beta" -%}
@@ -10,13 +10,13 @@
 {%- else -%}
 <span class="badge badge--status">{{ status }}</span>
 {%- endif -%}
-{% endmacro status_badge %}
+{% endcomponent status_badge %}
 
-{% macro protocol_badge(version) %}
+{% component protocol_badge(version) %}
 <span class="badge badge--protocol" title="Speaks agent protocol {{ version }}">Protocol {{ version }}</span>
-{%- endmacro protocol_badge %}
+{%- endcomponent protocol_badge %}
 
-{% macro category_label(category) %}
+{% component category_label(category) %}
 {%- if category == "api-security" -%}API Security
 {%- elif category == "core" -%}Core
 {%- elif category == "security" -%}Security
@@ -26,4 +26,4 @@
 {%- elif category == "identity" -%}Identity
 {%- else -%}{{ category }}
 {%- endif -%}
-{% endmacro category_label %}
+{% endcomponent category_label %}

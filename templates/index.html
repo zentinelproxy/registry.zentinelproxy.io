@@ -1,5 +1,4 @@
 {% extends "base.html" %}
-{% import "macros.html" as m %}
 
 {% block title %}Agent Registry - Zentinel{% endblock %}
 {% block description %}Browse and discover {{ section.pages | length }} agents for the Zentinel reverse proxy. Security, API protection, scripting, protocol handlers, and more.{% endblock %}
@@ -49,7 +48,7 @@
                 <div class="z-segmented category-filter" role="group" aria-labelledby="filter-label">
                     <button type="button" class="filter-btn" data-category="all" aria-pressed="true">All <span class="filter-btn__count">{{ pages | length }}</span></button>
                     {%- for cat in ["core", "security", "api-security", "protocol", "scripting", "utility", "identity"] %}
-                    <button type="button" class="filter-btn" data-category="{{ cat }}" aria-pressed="false">{{ m::category_label(category=cat) }} <span class="filter-btn__count">{{ pages | filter(attribute="extra.category", value=cat) | length }}</span></button>
+                    <button type="button" class="filter-btn" data-category="{{ cat }}" aria-pressed="false">{{ <category_label category={cat} /> }} <span class="filter-btn__count">{{ [p for p in pages if p.extra.category == cat] | length }}</span></button>
                     {%- endfor %}
                 </div>
             </div>
@@ -68,9 +67,9 @@
                 </div>
                 <p class="agent-card__desc">{{ page.extra.description | default(value="No description available.") }}</p>
                 <div class="agent-card__badges">
-                    {{ m::status_badge(status=page.extra.status) }}
-                    {% if page.extra.protocol_version %}{{ m::protocol_badge(version=page.extra.protocol_version) }}{% endif %}
-                    <span class="badge">{{ m::category_label(category=page.extra.category) }}</span>
+                    {{ <status_badge status={page.extra.status} /> }}
+                    {% if page.extra.protocol_version %}{{ <protocol_badge version={page.extra.protocol_version} /> }}{% endif %}
+                    <span class="badge">{{ <category_label category={page.extra.category} /> }}</span>
                     {% if bundled %}<span class="badge">In the bundle</span>{% endif %}
                     {% if page.extra.language and page.extra.language != "Rust" %}<span class="badge">{{ page.extra.language }}</span>{% endif %}
                 </div>

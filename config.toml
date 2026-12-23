@@ -7,6 +7,8 @@ compile_sass = true
 generate_feeds = false
 build_search_index = false
 minify_html = true
+# Agent pages show {{placeholders}} in code; no page uses template code.
+skip_content_templating = ["**/*.md"]
 
 [markdown]
 smart_punctuation = true
@@ -15,9 +17,10 @@ external_links_no_follow = true
 external_links_no_referrer = true
 
 [markdown.highlighting]
+# The theme file only groups the scopes; the colours are in sass/_syntax.scss.
 style = "class"
-dark_theme = "github-dark"
-light_theme = "github-light"
+theme = "zentinel"
+extra_themes = ["zentinel-syntax.json"]
 
 [extra]
 author = "raskell.io"
